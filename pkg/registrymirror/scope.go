@@ -9,6 +9,7 @@ import (
 // ScopeConfig configures the scope builder.
 type ScopeConfig struct {
 	RegistryRepo string
+	Arch         *GitArchaeologist
 }
 
 // ScopeOptions configures how to build the package scope.
@@ -27,9 +28,13 @@ type ScopeBuilder struct {
 
 // NewScopeBuilder creates a new scope builder.
 func NewScopeBuilder(cfg ScopeConfig) (*ScopeBuilder, error) {
-	arch, err := NewGitArchaeologistWithError(cfg.RegistryRepo)
-	if err != nil {
-		return nil, err
+	arch := cfg.Arch
+	if arch == nil {
+		var err error
+		arch, err = NewGitArchaeologistWithError(cfg.RegistryRepo)
+		if err != nil {
+			return nil, err
+		}
 	}
 	return &ScopeBuilder{
 		arch:   arch,
@@ -46,7 +51,8 @@ func (s *ScopeBuilder) Close() error {
 }
 
 // ScopeProgressFunc is called for each package during enumeration.
-type ScopeProgressFunc func(pkgName string, specs []PackageSpec)
+// Called twice per package: before (specs=nil) and after (specs set).
+type ScopeProgressFunc func(current, total int, pkgName string, specs []PackageSpec)
 
 // Build enumerates package versions from the registry repo history.
 func (s *ScopeBuilder) Build(opts ScopeOptions) ([]PackageSpec, error) {
@@ -65,15 +71,19 @@ func (s *ScopeBuilder) BuildWithProgress(opts ScopeOptions, progress ScopeProgre
 	}
 
 	var specs []PackageSpec
+	total := len(packages)
 
-	for _, pkgName := range packages {
+	for i, pkgName := range packages {
+		if progress != nil {
+			progress(i+1, total, pkgName, nil)
+		}
 		pkgSpecs, err := s.buildForPackage(pkgName, opts)
 		if err != nil {
 			continue
 		}
 		specs = append(specs, pkgSpecs...)
 		if progress != nil {
-			progress(pkgName, pkgSpecs)
+			progress(i+1, total, pkgName, pkgSpecs)
 		}
 	}
 

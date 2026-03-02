@@ -28,6 +28,11 @@ func NewGitArchaeologistWithError(repoPath string) (*GitArchaeologist, error) {
 	return &GitArchaeologist{repo: repo}, nil
 }
 
+// NewGitArchaeologistWithRepo creates an archaeologist with a provided GitRepo.
+func NewGitArchaeologistWithRepo(repo GitRepo) *GitArchaeologist {
+	return &GitArchaeologist{repo: repo}
+}
+
 // FindVersionCommit finds the git commit where a package had a specific version.
 func (g *GitArchaeologist) FindVersionCommit(pkgName, version string) (string, error) {
 	if g.repo == nil {

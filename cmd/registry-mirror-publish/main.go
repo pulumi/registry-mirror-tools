@@ -12,6 +12,24 @@ import (
 	"github.com/spf13/cobra"
 )
 
+var noColor = os.Getenv("NO_COLOR") != "" || os.Getenv("CI") != ""
+
+const (
+	colorReset  = "\033[0m"
+	colorRed    = "\033[31m"
+	colorGreen  = "\033[32m"
+	colorYellow = "\033[33m"
+	colorCyan   = "\033[36m"
+	colorGray   = "\033[90m"
+)
+
+func colored(color, s string) string {
+	if noColor {
+		return s
+	}
+	return color + s + colorReset
+}
+
 func main() {
 	var (
 		registryRepo       string
@@ -95,14 +113,14 @@ Output: JSON lines to stdout (one per package)`,
 				TempDir:            tempDir,
 			})
 
-			enc := json.NewEncoder(os.Stdout)
 			var published, skipped, failed int
 
 			progress := func(current, total int, spec registrymirror.PackageSpec, result *registrymirror.PublishResult) {
 				if result == nil {
-					fmt.Fprintf(os.Stderr, "[%d/%d] Processing %s...\n", current, total, spec.String())
+					fmt.Fprintf(os.Stderr, "%s Processing %s...\n", colored(colorCyan, fmt.Sprintf("[%d/%d]", current, total)), spec.String())
 				} else {
-					enc.Encode(result)
+					jsonBytes, _ := json.Marshal(result)
+					fmt.Println(colored(colorGray, string(jsonBytes)))
 					switch result.Status {
 					case "published", "dry_run":
 						published++
@@ -119,7 +137,10 @@ Output: JSON lines to stdout (one per package)`,
 				return err
 			}
 
-			fmt.Fprintf(os.Stderr, "\nDone. Published: %d, Skipped: %d, Failed: %d\n", published, skipped, failed)
+			fmt.Fprintf(os.Stderr, "\nDone. %s, %s, %s\n",
+				colored(colorGreen, fmt.Sprintf("Published: %d", published)),
+				colored(colorYellow, fmt.Sprintf("Skipped: %d", skipped)),
+				colored(colorRed, fmt.Sprintf("Failed: %d", failed)))
 
 			if failed > 0 {
 				return fmt.Errorf("%d packages failed", failed)
@@ -140,6 +161,7 @@ Output: JSON lines to stdout (one per package)`,
 	cmd.Flags().BoolVar(&keepArtifacts, "keep-artifacts", false, "Keep dug artifacts in temp dir (for debugging)")
 	cmd.Flags().BoolVar(&attended, "attended", false, "Interactive mode: show packages and confirm before processing")
 
+	cmd.SilenceUsage = true
 	if err := cmd.Execute(); err != nil {
 		os.Exit(1)
 	}
@@ -147,17 +169,47 @@ Output: JSON lines to stdout (one per package)`,
 
 func confirmSpecs(specs []registrymirror.PackageSpec, action string) bool {
 	fmt.Fprintf(os.Stderr, "\nPackages to %s (%d total):\n", action, len(specs))
-	limit := 10
-	for i, spec := range specs {
-		if i >= limit {
-			fmt.Fprintf(os.Stderr, "  ... and %d more\n", len(specs)-limit)
-			break
+
+	if len(specs) <= 30 {
+		for _, spec := range specs {
+			fmt.Fprintf(os.Stderr, "  %s\n", spec.String())
 		}
-		fmt.Fprintf(os.Stderr, "  %s\n", spec.String())
+	} else {
+		type pkgGroup struct {
+			key      string
+			versions []string
+		}
+		var groups []pkgGroup
+		groupIdx := make(map[string]int)
+
+		for _, spec := range specs {
+			key := fmt.Sprintf("%s/%s/%s", spec.Source, spec.Publisher, spec.Name)
+			if idx, ok := groupIdx[key]; ok {
+				groups[idx].versions = append(groups[idx].versions, spec.Version)
+			} else {
+				groupIdx[key] = len(groups)
+				groups = append(groups, pkgGroup{key: key, versions: []string{spec.Version}})
+			}
+		}
+
+		for _, g := range groups {
+			if len(g.versions) == 1 {
+				fmt.Fprintf(os.Stderr, "  %s@%s\n", g.key, g.versions[0])
+			} else {
+				fmt.Fprintf(os.Stderr, "  %s: %d versions (%s ... %s)\n", g.key, len(g.versions), g.versions[0], g.versions[len(g.versions)-1])
+			}
+		}
 	}
+
 	fmt.Fprintf(os.Stderr, "\nProceed? [y/N]: ")
 
-	reader := bufio.NewReader(os.Stdin)
+	tty, err := os.Open("/dev/tty")
+	if err != nil {
+		return false
+	}
+	defer tty.Close()
+
+	reader := bufio.NewReader(tty)
 	response, err := reader.ReadString('\n')
 	if err != nil {
 		return false

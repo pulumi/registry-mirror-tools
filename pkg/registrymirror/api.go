@@ -13,7 +13,7 @@ import (
 type APIClient struct {
 	baseURL    string
 	token      string
-	httpClient *http.Client
+	httpClient HTTPClient
 }
 
 // NewAPIClient creates a new API client.
@@ -27,6 +27,18 @@ func NewAPIClient(baseURL, token string) *APIClient {
 		httpClient: &http.Client{
 			Timeout: 60 * time.Second,
 		},
+	}
+}
+
+// NewAPIClientWithHTTPClient creates an API client with a custom HTTP client.
+func NewAPIClientWithHTTPClient(baseURL, token string, client HTTPClient) *APIClient {
+	if baseURL == "" {
+		baseURL = "https://api.pulumi.com"
+	}
+	return &APIClient{
+		baseURL:    baseURL,
+		token:      token,
+		httpClient: client,
 	}
 }
 
