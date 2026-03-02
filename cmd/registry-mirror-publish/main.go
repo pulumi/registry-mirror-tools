@@ -96,10 +96,15 @@ Output: JSON lines to stdout (one per package)`,
 
 				specs = unpublished
 
-				if !confirmSpecs(specs) {
-					fmt.Fprintln(os.Stderr, "Aborted")
+				approved, err := confirmInteractive(specs)
+				if err != nil {
+					return err
+				}
+				if len(approved) == 0 {
+					fmt.Fprintln(os.Stderr, "No versions selected")
 					return nil
 				}
+				specs = approved
 			}
 
 			var tempDir string
@@ -180,7 +185,7 @@ Output: JSON lines to stdout (one per package)`,
 	cmd.Flags().IntVar(&maxRetries, "max-retries", 3, "Retries per package for transient errors")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "Show what would be published without publishing")
 	cmd.Flags().BoolVar(&keepArtifacts, "keep-artifacts", false, "Keep dug artifacts in temp dir (for debugging)")
-	cmd.Flags().BoolVar(&attended, "attended", false, "Interactive mode: show packages and confirm before processing")
+	cmd.Flags().BoolVar(&attended, "attended", false, "Interactive mode: confirm each version ([Y]es, [p]ackage, [a]ll, [n]o)")
 
 	cmd.SilenceUsage = true
 	if err := cmd.Execute(); err != nil {
@@ -188,55 +193,73 @@ Output: JSON lines to stdout (one per package)`,
 	}
 }
 
-func confirmSpecs(specs []registrymirror.PackageSpec) bool {
-	fmt.Fprintf(os.Stderr, "\nPackage versions to publish (%d):\n", len(specs))
-
-	if len(specs) <= 30 {
-		for _, spec := range specs {
-			fmt.Fprintf(os.Stderr, "  %s\n", spec.String())
-		}
-	} else {
-		type pkgGroup struct {
-			key      string
-			versions []string
-		}
-		var groups []pkgGroup
-		groupIdx := make(map[string]int)
-
-		for _, spec := range specs {
-			key := fmt.Sprintf("%s/%s/%s", spec.Source, spec.Publisher, spec.Name)
-			if idx, ok := groupIdx[key]; ok {
-				groups[idx].versions = append(groups[idx].versions, spec.Version)
-			} else {
-				groupIdx[key] = len(groups)
-				groups = append(groups, pkgGroup{key: key, versions: []string{spec.Version}})
-			}
-		}
-
-		for _, g := range groups {
-			if len(g.versions) == 1 {
-				fmt.Fprintf(os.Stderr, "  %s@%s\n", g.key, g.versions[0])
-			} else {
-				fmt.Fprintf(os.Stderr, "  %s: %d versions (%s ... %s)\n", g.key, len(g.versions), g.versions[0], g.versions[len(g.versions)-1])
-			}
-		}
-	}
-
-	fmt.Fprintf(os.Stderr, "\nProceed? [y/N]: ")
-
+func confirmInteractive(specs []registrymirror.PackageSpec) ([]registrymirror.PackageSpec, error) {
 	tty, err := os.Open("/dev/tty")
 	if err != nil {
-		return false
+		return nil, fmt.Errorf("cannot open /dev/tty for interactive mode: %w", err)
 	}
 	defer tty.Close()
-
 	reader := bufio.NewReader(tty)
-	response, err := reader.ReadString('\n')
-	if err != nil {
-		return false
+
+	fmt.Fprintf(os.Stderr, "\n%d package versions to review. Options: [Y]es, [p]ackage, [a]ll, [n]o/quit\n\n", len(specs))
+
+	approvedPackages := make(map[string]bool)
+	approveAll := false
+
+	var approved []registrymirror.PackageSpec
+	for i, spec := range specs {
+		pkgKey := fmt.Sprintf("%s/%s/%s", spec.Source, spec.Publisher, spec.Name)
+
+		if approveAll || approvedPackages[pkgKey] {
+			approved = append(approved, spec)
+			continue
+		}
+
+		fmt.Fprintf(os.Stderr, "%s %s %s: ",
+			colors.Colored(registrymirror.ColorCyan, fmt.Sprintf("[%d/%d]", i+1, len(specs))),
+			spec.String(),
+			colors.Colored(registrymirror.ColorGray, "[Y/p/a/n]"))
+
+		response, err := reader.ReadString('\n')
+		if err != nil {
+			return nil, err
+		}
+		response = strings.TrimSpace(strings.ToLower(response))
+
+		switch response {
+		case "", "y":
+			approved = append(approved, spec)
+		case "p":
+			approvedPackages[pkgKey] = true
+			approved = append(approved, spec)
+			remaining := countRemaining(specs[i+1:], pkgKey)
+			if remaining > 0 {
+				fmt.Fprintf(os.Stderr, "  (approved %d more versions of %s)\n", remaining, spec.Name)
+			}
+		case "a":
+			approveAll = true
+			approved = append(approved, spec)
+			fmt.Fprintf(os.Stderr, "  (approved all %d remaining versions)\n", len(specs)-i-1)
+		case "n", "q":
+			fmt.Fprintln(os.Stderr, "Aborted")
+			return nil, nil
+		default:
+			fmt.Fprintf(os.Stderr, "  Unknown option %q, skipping this version\n", response)
+		}
 	}
-	response = strings.TrimSpace(strings.ToLower(response))
-	return response == "y" || response == "yes"
+
+	return approved, nil
+}
+
+func countRemaining(specs []registrymirror.PackageSpec, pkgKey string) int {
+	count := 0
+	for _, spec := range specs {
+		key := fmt.Sprintf("%s/%s/%s", spec.Source, spec.Publisher, spec.Name)
+		if key == pkgKey {
+			count++
+		}
+	}
+	return count
 }
 
 func readSpecs() ([]registrymirror.PackageSpec, error) {
