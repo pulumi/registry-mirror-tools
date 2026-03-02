@@ -195,6 +195,18 @@ func TestAPIClientCompletePublishNoContent(t *testing.T) {
 	}
 }
 
+func TestAPIClientCompletePublishCreated(t *testing.T) {
+	httpClient := rmtesting.NewFakeHTTPClient()
+	client := NewAPIClientWithHTTPClient("https://api.example.com", "token", httpClient)
+
+	httpClient.OnPost("/api/registry/packages/pulumi/pulumi/aws/versions/6.0.0/complete", http.StatusCreated, nil)
+
+	err := client.CompletePublish("pulumi", "pulumi", "aws", "6.0.0", "op-123")
+	if err != nil {
+		t.Errorf("CompletePublish() error = %v, 201 should be accepted", err)
+	}
+}
+
 func TestAPIClientCompletePublishError(t *testing.T) {
 	httpClient := rmtesting.NewFakeHTTPClient()
 	client := NewAPIClientWithHTTPClient("https://api.example.com", "token", httpClient)

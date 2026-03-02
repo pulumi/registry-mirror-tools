@@ -67,8 +67,14 @@ func run(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("--major-count requires --latest-per-major")
 	}
 
+	publishers, err := registrymirror.LoadPublisherMapping(registryRepo)
+	if err != nil {
+		return fmt.Errorf("failed to load publisher mapping: %w", err)
+	}
+
 	builder, err := registrymirror.NewScopeBuilder(registrymirror.ScopeConfig{
-		RegistryRepo: registryRepo,
+		RegistryRepo:     registryRepo,
+		PublisherMapping: publishers,
 	})
 	if err != nil {
 		return fmt.Errorf("failed to initialize: %w", err)

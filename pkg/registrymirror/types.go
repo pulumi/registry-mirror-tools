@@ -1,7 +1,10 @@
 package registrymirror
 
 import (
+	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 )
@@ -126,6 +129,7 @@ type PublishResult struct {
 	Status       string   `json:"status"` // "published", "skipped", "failed"
 	ConsoleURL   string   `json:"console_url,omitempty"`
 	RegistryURL  string   `json:"registry_url,omitempty"`
+	RegistryYAML string   `json:"registry_yaml,omitempty"`
 	Reason       string   `json:"reason,omitempty"`
 	ResolvedDeps []string `json:"resolved_deps,omitempty"`
 	Tried        []string `json:"tried,omitempty"`
@@ -150,9 +154,33 @@ type RegistryPackageYAML struct {
 }
 
 // PublisherMapping maps display names to API names.
-var PublisherMapping = map[string]string{
-	"Pulumi":      "pulumi",
-	"Pulumiverse": "pulumiverse",
+type PublisherMapping map[string]string
+
+// Resolve converts a display name to API name.
+func (m PublisherMapping) Resolve(displayName string) string {
+	if m != nil {
+		if api, ok := m[displayName]; ok {
+			return api
+		}
+	}
+	return displayName
+}
+
+// LoadPublisherMapping loads publisher name mappings from the registry repo.
+// Path: tools/resourcedocsgen/pkg/publishers/publisher-names.json
+func LoadPublisherMapping(registryRepo string) (PublisherMapping, error) {
+	path := filepath.Join(registryRepo, "tools", "resourcedocsgen", "pkg", "publishers", "publisher-names.json")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read publisher mapping: %w", err)
+	}
+
+	var mapping PublisherMapping
+	if err := json.Unmarshal(data, &mapping); err != nil {
+		return nil, fmt.Errorf("failed to parse publisher mapping: %w", err)
+	}
+
+	return mapping, nil
 }
 
 // FeaturedPackages is the list of featured packages (matches resourcedocsgen).

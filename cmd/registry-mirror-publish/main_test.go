@@ -58,8 +58,14 @@ func TestConfirmWithReader(t *testing.T) {
 			wantNil: true,
 		},
 		{
-			name:     "skip unknown option",
-			input:    "x\ny\ny\n",
+			name:     "retry on unknown option",
+			input:    "x\ny\ny\ny\n",
+			wantLen:  3,
+			wantVers: []string{"6.0.0", "5.0.0", "7.0.0"},
+		},
+		{
+			name:     "skip with s",
+			input:    "s\ny\ny\n",
 			wantLen:  2,
 			wantVers: []string{"5.0.0", "7.0.0"},
 		},
@@ -126,10 +132,10 @@ func TestConfirmWithReaderPackageApproval(t *testing.T) {
 		t.Errorf("confirmWithReader() returned %d specs, want 5", len(approved))
 	}
 
-	if !strings.Contains(output.String(), "approved 2 more versions of aws") {
+	if !strings.Contains(output.String(), "+2 more versions") {
 		t.Error("expected message about approving remaining aws versions")
 	}
-	if !strings.Contains(output.String(), "approved 1 more versions of gcp") {
+	if !strings.Contains(output.String(), "+1 more versions") {
 		t.Error("expected message about approving remaining gcp versions")
 	}
 }
@@ -153,7 +159,7 @@ func TestConfirmWithReaderApproveAll(t *testing.T) {
 		t.Errorf("confirmWithReader() returned %d specs, want 3", len(approved))
 	}
 
-	if !strings.Contains(output.String(), "approved all 1 remaining") {
+	if !strings.Contains(output.String(), "+1 remaining") {
 		t.Error("expected message about approving all remaining versions")
 	}
 }

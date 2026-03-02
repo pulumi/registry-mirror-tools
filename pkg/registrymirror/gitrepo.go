@@ -4,6 +4,8 @@ package registrymirror
 // The interface allows for alternative implementations in tests.
 type GitRepo interface {
 	// ListFiles returns files matching a glob pattern at HEAD.
+	// Note: This only includes files that exist in the current commit,
+	// not files that were removed at some point in history.
 	ListFiles(pattern string) ([]string, error)
 
 	// FileCommits returns commit hashes that modified a file, newest first.

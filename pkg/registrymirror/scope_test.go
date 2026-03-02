@@ -6,6 +6,11 @@ import (
 	rmtesting "github.com/pulumi/registry-mirror-tools/pkg/registrymirror/testing"
 )
 
+var testPublishers = PublisherMapping{
+	"Pulumi":      "pulumi",
+	"Pulumiverse": "pulumiverse",
+}
+
 func setupScopeTestRepo() *rmtesting.FakeGitRepo {
 	repo := rmtesting.NewFakeGitRepo()
 
@@ -35,7 +40,7 @@ func TestScopeBuilderBuildAllPackages(t *testing.T) {
 	repo := setupScopeTestRepo()
 	arch := NewGitArchaeologistWithRepo(repo)
 
-	builder, err := NewScopeBuilder(ScopeConfig{Arch: arch})
+	builder, err := NewScopeBuilder(ScopeConfig{Arch: arch, PublisherMapping: testPublishers})
 	if err != nil {
 		t.Fatalf("NewScopeBuilder() error = %v", err)
 	}
@@ -54,7 +59,7 @@ func TestScopeBuilderBuildSpecificPackages(t *testing.T) {
 	repo := setupScopeTestRepo()
 	arch := NewGitArchaeologistWithRepo(repo)
 
-	builder, err := NewScopeBuilder(ScopeConfig{Arch: arch})
+	builder, err := NewScopeBuilder(ScopeConfig{Arch: arch, PublisherMapping: testPublishers})
 	if err != nil {
 		t.Fatalf("NewScopeBuilder() error = %v", err)
 	}
@@ -81,7 +86,7 @@ func TestScopeBuilderBuildWithVersionRange(t *testing.T) {
 	repo := setupScopeTestRepo()
 	arch := NewGitArchaeologistWithRepo(repo)
 
-	builder, err := NewScopeBuilder(ScopeConfig{Arch: arch})
+	builder, err := NewScopeBuilder(ScopeConfig{Arch: arch, PublisherMapping: testPublishers})
 	if err != nil {
 		t.Fatalf("NewScopeBuilder() error = %v", err)
 	}
@@ -110,7 +115,7 @@ func TestScopeBuilderBuildLatestPerMajor(t *testing.T) {
 	repo := setupScopeTestRepo()
 	arch := NewGitArchaeologistWithRepo(repo)
 
-	builder, err := NewScopeBuilder(ScopeConfig{Arch: arch})
+	builder, err := NewScopeBuilder(ScopeConfig{Arch: arch, PublisherMapping: testPublishers})
 	if err != nil {
 		t.Fatalf("NewScopeBuilder() error = %v", err)
 	}
@@ -132,7 +137,7 @@ func TestScopeBuilderBuildLatestPerMajorWithLimit(t *testing.T) {
 	repo := setupScopeTestRepo()
 	arch := NewGitArchaeologistWithRepo(repo)
 
-	builder, err := NewScopeBuilder(ScopeConfig{Arch: arch})
+	builder, err := NewScopeBuilder(ScopeConfig{Arch: arch, PublisherMapping: testPublishers})
 	if err != nil {
 		t.Fatalf("NewScopeBuilder() error = %v", err)
 	}
@@ -162,7 +167,7 @@ func TestScopeBuilderBuildWithProgress(t *testing.T) {
 	repo := setupScopeTestRepo()
 	arch := NewGitArchaeologistWithRepo(repo)
 
-	builder, err := NewScopeBuilder(ScopeConfig{Arch: arch})
+	builder, err := NewScopeBuilder(ScopeConfig{Arch: arch, PublisherMapping: testPublishers})
 	if err != nil {
 		t.Fatalf("NewScopeBuilder() error = %v", err)
 	}
@@ -192,7 +197,7 @@ func TestScopeBuilderClose(t *testing.T) {
 	repo := setupScopeTestRepo()
 	arch := NewGitArchaeologistWithRepo(repo)
 
-	builder, err := NewScopeBuilder(ScopeConfig{Arch: arch})
+	builder, err := NewScopeBuilder(ScopeConfig{Arch: arch, PublisherMapping: testPublishers})
 	if err != nil {
 		t.Fatalf("NewScopeBuilder() error = %v", err)
 	}
@@ -202,24 +207,36 @@ func TestScopeBuilderClose(t *testing.T) {
 	}
 }
 
-func TestResolvePublisher(t *testing.T) {
+func TestPublisherMappingResolve(t *testing.T) {
+	mapping := PublisherMapping{
+		"Pulumi":     "pulumi",
+		"Paul Stack": "paul_stack",
+	}
+
 	tests := []struct {
 		displayName string
 		want        string
 	}{
 		{"Pulumi", "pulumi"},
-		{"Pulumiverse", "pulumiverse"},
-		{"Custom Publisher", "custom publisher"},
-		{"UPPERCASE", "uppercase"},
+		{"Paul Stack", "paul_stack"},
+		{"Unknown", "Unknown"},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.displayName, func(t *testing.T) {
-			got := ResolvePublisher(tt.displayName)
+			got := mapping.Resolve(tt.displayName)
 			if got != tt.want {
-				t.Errorf("ResolvePublisher(%q) = %q, want %q", tt.displayName, got, tt.want)
+				t.Errorf("Resolve(%q) = %q, want %q", tt.displayName, got, tt.want)
 			}
 		})
+	}
+}
+
+func TestPublisherMappingResolveNil(t *testing.T) {
+	var mapping PublisherMapping
+	got := mapping.Resolve("Anything")
+	if got != "Anything" {
+		t.Errorf("nil mapping.Resolve() = %q, want %q", got, "Anything")
 	}
 }
 
@@ -227,7 +244,7 @@ func TestScopeBuilderPackageNotFound(t *testing.T) {
 	repo := setupScopeTestRepo()
 	arch := NewGitArchaeologistWithRepo(repo)
 
-	builder, err := NewScopeBuilder(ScopeConfig{Arch: arch})
+	builder, err := NewScopeBuilder(ScopeConfig{Arch: arch, PublisherMapping: testPublishers})
 	if err != nil {
 		t.Fatalf("NewScopeBuilder() error = %v", err)
 	}
@@ -248,7 +265,7 @@ func TestScopeBuilderInvalidVersionRange(t *testing.T) {
 	repo := setupScopeTestRepo()
 	arch := NewGitArchaeologistWithRepo(repo)
 
-	builder, err := NewScopeBuilder(ScopeConfig{Arch: arch})
+	builder, err := NewScopeBuilder(ScopeConfig{Arch: arch, PublisherMapping: testPublishers})
 	if err != nil {
 		t.Fatalf("NewScopeBuilder() error = %v", err)
 	}

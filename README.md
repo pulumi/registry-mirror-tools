@@ -2,6 +2,8 @@
 
 Tools for publishing Pulumi provider packages.
 
+![Attended mode publishing](assets/publish-attended-mode.png)
+
 ## Examples
 
 ### CI: publish on release

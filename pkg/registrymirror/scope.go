@@ -9,8 +9,9 @@ import (
 
 // ScopeConfig configures the scope builder.
 type ScopeConfig struct {
-	RegistryRepo string
-	Arch         *GitArchaeologist
+	RegistryRepo     string
+	Arch             *GitArchaeologist
+	PublisherMapping PublisherMapping
 }
 
 // ScopeOptions configures how to build the package scope.
@@ -23,12 +24,17 @@ type ScopeOptions struct {
 
 // ScopeBuilder builds lists of package specs from the registry repo.
 type ScopeBuilder struct {
-	arch   *GitArchaeologist
-	config ScopeConfig
+	arch       *GitArchaeologist
+	config     ScopeConfig
+	publishers PublisherMapping
 }
 
 // NewScopeBuilder creates a new scope builder.
 func NewScopeBuilder(cfg ScopeConfig) (*ScopeBuilder, error) {
+	if cfg.PublisherMapping == nil {
+		panic("PublisherMapping is required")
+	}
+
 	arch := cfg.Arch
 	if arch == nil {
 		var err error
@@ -37,9 +43,11 @@ func NewScopeBuilder(cfg ScopeConfig) (*ScopeBuilder, error) {
 			return nil, err
 		}
 	}
+
 	return &ScopeBuilder{
-		arch:   arch,
-		config: cfg,
+		arch:       arch,
+		config:     cfg,
+		publishers: cfg.PublisherMapping,
 	}, nil
 }
 
@@ -124,7 +132,7 @@ func (s *ScopeBuilder) buildForPackage(pkgName string, opts ScopeOptions) ([]Pac
 		source = "opentofu"
 	}
 
-	publisher := ResolvePublisher(pkgYAML.Publisher)
+	publisher := s.publishers.Resolve(pkgYAML.Publisher)
 
 	versionStrings, err := s.arch.ListVersionHistory(pkgName)
 	if err != nil {
@@ -166,10 +174,3 @@ func versionToString(v *semver.Version) string {
 	return v.String()
 }
 
-// ResolvePublisher converts a display name to API name.
-func ResolvePublisher(displayName string) string {
-	if api, ok := PublisherMapping[displayName]; ok {
-		return api
-	}
-	return strings.ToLower(displayName)
-}

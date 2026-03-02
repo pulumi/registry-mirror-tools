@@ -18,6 +18,7 @@ type Publisher struct {
 	fetcher                *Fetcher
 	api                    *APIClient
 	config                 PublishConfig
+	publishers             PublisherMapping
 	publishedThisSession   map[string]bool
 	publishedVersionsCache PublishedVersionsCache
 }
@@ -35,11 +36,15 @@ type PublishConfig struct {
 	KeepArtifacts      bool
 	TempDir            string
 
+	PublisherMapping       PublisherMapping
 	PublishedVersionsCache PublishedVersionsCache
 }
 
 // NewPublisher creates a new publisher.
 func NewPublisher(cfg PublishConfig) *Publisher {
+	if cfg.PublisherMapping == nil {
+		panic("PublisherMapping is required")
+	}
 	if cfg.MaxDependencyDepth == 0 {
 		cfg.MaxDependencyDepth = 5
 	}
@@ -59,6 +64,7 @@ func NewPublisher(cfg PublishConfig) *Publisher {
 		fetcher:                NewFetcher(cfg.GithubToken),
 		api:                    api,
 		config:                 cfg,
+		publishers:             cfg.PublisherMapping,
 		publishedThisSession:   make(map[string]bool),
 		publishedVersionsCache: cache,
 	}
@@ -148,6 +154,8 @@ func (p *Publisher) publishOne(spec PackageSpec, depth int) PublishResult {
 		return result
 	}
 
+	result.RegistryYAML = fmt.Sprintf("https://github.com/pulumi/registry/blob/%s/themes/default/data/registry/packages/%s.yaml", commit, spec.Name)
+
 	pkgYAML, err := p.arch.GetPackageAtCommit(commit, spec.Name)
 	if err != nil {
 		result.Status = "failed"
@@ -155,7 +163,7 @@ func (p *Publisher) publishOne(spec PackageSpec, depth int) PublishResult {
 		return result
 	}
 
-	foundPublisher := ResolvePublisher(pkgYAML.Publisher)
+	foundPublisher := p.publishers.Resolve(pkgYAML.Publisher)
 	if foundPublisher != spec.Publisher {
 		result.Status = "failed"
 		result.Reason = fmt.Sprintf("publisher_mismatch: expected %q, found %q", spec.Publisher, foundPublisher)
@@ -163,6 +171,21 @@ func (p *Publisher) publishOne(spec PackageSpec, depth int) PublishResult {
 	}
 
 	schemaURL := BuildSchemaURL(pkgYAML)
+	if schemaURL == "" {
+		result.Status = "failed"
+		var missing []string
+		if pkgYAML.SchemaFileURL == "" {
+			missing = append(missing, "schema_file_url")
+		}
+		if pkgYAML.RepoURL == "" {
+			missing = append(missing, "repo_url")
+		}
+		if pkgYAML.SchemaFilePath == "" {
+			missing = append(missing, "schema_file_path")
+		}
+		result.Reason = fmt.Sprintf("no_schema_url: YAML missing %s", strings.Join(missing, ", "))
+		return result
+	}
 	result.Tried = append(result.Tried, schemaURL)
 
 	schemaBytes, err := p.fetcher.FetchSchema(schemaURL)
@@ -322,16 +345,16 @@ func (p *Publisher) upload(spec PackageSpec, schema, docs, installConfig []byte,
 		return err
 	}
 
-	if err := p.api.UploadArtifact(startResp.UploadURLs.Schema, schema); err != nil {
+	if err := p.api.UploadArtifactNamed(startResp.UploadURLs.Schema, schema, "schema"); err != nil {
 		return fmt.Errorf("schema upload: %w", err)
 	}
 
-	if err := p.api.UploadArtifact(startResp.UploadURLs.Index, docs); err != nil {
+	if err := p.api.UploadArtifactNamed(startResp.UploadURLs.Index, docs, "docs"); err != nil {
 		return fmt.Errorf("docs upload: %w", err)
 	}
 
 	if installConfig != nil && startResp.UploadURLs.InstallationConfiguration != "" {
-		if err := p.api.UploadArtifact(startResp.UploadURLs.InstallationConfiguration, installConfig); err != nil {
+		if err := p.api.UploadArtifactNamed(startResp.UploadURLs.InstallationConfiguration, installConfig, "install-config"); err != nil {
 			return fmt.Errorf("install config upload: %w", err)
 		}
 	}

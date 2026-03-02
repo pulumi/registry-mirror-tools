@@ -51,6 +51,11 @@ Output: Hugo-compatible files written to --output directory`,
 				return fmt.Errorf("--output is required")
 			}
 
+			publishers, err := registrymirror.LoadPublisherMapping(registryRepo)
+			if err != nil {
+				return fmt.Errorf("failed to load publisher mapping: %w", err)
+			}
+
 			specs, err := readSpecs()
 			if err != nil {
 				return fmt.Errorf("failed to read input: %w", err)
@@ -69,10 +74,11 @@ Output: Hugo-compatible files written to --output directory`,
 			}
 
 			digger := registrymirror.NewDigger(registrymirror.DigConfig{
-				RegistryRepo: registryRepo,
-				OutputDir:    outputDir,
-				GithubToken:  githubToken,
-				SkipExisting: skipExisting,
+				RegistryRepo:     registryRepo,
+				OutputDir:        outputDir,
+				GithubToken:      githubToken,
+				SkipExisting:     skipExisting,
+				PublisherMapping: publishers,
 			})
 
 			var succeeded, failed int

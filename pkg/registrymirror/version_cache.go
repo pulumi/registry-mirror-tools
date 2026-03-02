@@ -41,11 +41,31 @@ func (c *APIPublishedVersionsCache) IsPublished(spec PackageSpec) (bool, error) 
 
 		c.cache[key] = make(map[string]bool)
 		for _, v := range versions {
-			c.cache[key][v] = true
+			c.cache[key][normalizeVersion(v)] = true
 		}
 	}
 
-	return c.cache[key][spec.Version], nil
+	normalized := normalizeVersion(spec.Version)
+	return c.cache[key][normalized], nil
+}
+
+// CacheStats returns the number of packages and total versions cached.
+func (c *APIPublishedVersionsCache) CacheStats() (packages int, versions int) {
+	packages = len(c.cache)
+	for _, v := range c.cache {
+		versions += len(v)
+	}
+	return
+}
+
+// VersionsForPackage returns the cached versions for a package (for debugging).
+func (c *APIPublishedVersionsCache) VersionsForPackage(source, publisher, name string) []string {
+	key := fmt.Sprintf("%s/%s/%s", source, publisher, name)
+	var versions []string
+	for v := range c.cache[key] {
+		versions = append(versions, v)
+	}
+	return versions
 }
 
 // noopPublishedVersionsCache always returns false (nothing is published).

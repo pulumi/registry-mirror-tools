@@ -13,19 +13,21 @@ import (
 
 // Digger performs git archaeology and artifact fetching.
 type Digger struct {
-	arch      *GitArchaeologist
-	fetcher   *Fetcher
-	outputDir string
-	skipExist bool
-	manifest  *Manifest
+	arch       *GitArchaeologist
+	fetcher    *Fetcher
+	publishers PublisherMapping
+	outputDir  string
+	skipExist  bool
+	manifest   *Manifest
 }
 
 // DigConfig configures the dig operation.
 type DigConfig struct {
-	RegistryRepo string
-	OutputDir    string
-	GithubToken  string
-	SkipExisting bool
+	RegistryRepo     string
+	OutputDir        string
+	GithubToken      string
+	SkipExisting     bool
+	PublisherMapping PublisherMapping
 
 	Arch    *GitArchaeologist
 	Fetcher *Fetcher
@@ -33,6 +35,10 @@ type DigConfig struct {
 
 // NewDigger creates a new digger.
 func NewDigger(cfg DigConfig) *Digger {
+	if cfg.PublisherMapping == nil {
+		panic("PublisherMapping is required")
+	}
+
 	arch := cfg.Arch
 	if arch == nil {
 		arch = NewGitArchaeologist(cfg.RegistryRepo)
@@ -44,10 +50,11 @@ func NewDigger(cfg DigConfig) *Digger {
 	}
 
 	return &Digger{
-		arch:      arch,
-		fetcher:   fetcher,
-		outputDir: cfg.OutputDir,
-		skipExist: cfg.SkipExisting,
+		arch:       arch,
+		fetcher:    fetcher,
+		publishers: cfg.PublisherMapping,
+		outputDir:  cfg.OutputDir,
+		skipExist:  cfg.SkipExisting,
 		manifest: &Manifest{
 			FetchedAt: time.Now().UTC(),
 			Packages:  []ManifestEntry{},
@@ -116,7 +123,7 @@ func (d *Digger) digOne(spec PackageSpec) DigResult {
 		return result
 	}
 
-	foundPublisher := ResolvePublisher(pkgYAML.Publisher)
+	foundPublisher := d.publishers.Resolve(pkgYAML.Publisher)
 	if foundPublisher != spec.Publisher {
 		result.Error = fmt.Sprintf("publisher mismatch: expected %q, found %q in registry", spec.Publisher, foundPublisher)
 		return result

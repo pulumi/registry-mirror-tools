@@ -9,6 +9,11 @@ import (
 	rmtesting "github.com/pulumi/registry-mirror-tools/pkg/registrymirror/testing"
 )
 
+var testDigPublishers = PublisherMapping{
+	"Pulumi":      "pulumi",
+	"Pulumiverse": "pulumiverse",
+}
+
 func setupDigTestDeps() (*rmtesting.FakeGitRepo, *rmtesting.FakeHTTPClient) {
 	repo := rmtesting.NewFakeGitRepo()
 
@@ -39,9 +44,10 @@ func TestDiggerDigOne(t *testing.T) {
 	fetcher := NewFetcherWithClient(httpClient, "")
 
 	digger := NewDigger(DigConfig{
-		OutputDir: outputDir,
-		Arch:      arch,
-		Fetcher:   fetcher,
+		OutputDir:        outputDir,
+		Arch:             arch,
+		Fetcher:          fetcher,
+		PublisherMapping: testDigPublishers,
 	})
 
 	spec := PackageSpec{
@@ -110,10 +116,11 @@ func TestDiggerSkipExisting(t *testing.T) {
 	fetcher := NewFetcherWithClient(httpClient, "")
 
 	digger := NewDigger(DigConfig{
-		OutputDir:    outputDir,
-		SkipExisting: true,
-		Arch:         arch,
-		Fetcher:      fetcher,
+		OutputDir:        outputDir,
+		SkipExisting:     true,
+		Arch:             arch,
+		Fetcher:          fetcher,
+		PublisherMapping: testDigPublishers,
 	})
 
 	spec := PackageSpec{
@@ -142,9 +149,10 @@ func TestDiggerVersionNotFound(t *testing.T) {
 	fetcher := NewFetcherWithClient(httpClient, "")
 
 	digger := NewDigger(DigConfig{
-		OutputDir: outputDir,
-		Arch:      arch,
-		Fetcher:   fetcher,
+		OutputDir:        outputDir,
+		Arch:             arch,
+		Fetcher:          fetcher,
+		PublisherMapping: testDigPublishers,
 	})
 
 	spec := PackageSpec{
@@ -181,9 +189,10 @@ func TestDiggerPublisherMismatch(t *testing.T) {
 	fetcher := NewFetcherWithClient(httpClient, "")
 
 	digger := NewDigger(DigConfig{
-		OutputDir: outputDir,
-		Arch:      arch,
-		Fetcher:   fetcher,
+		OutputDir:        outputDir,
+		Arch:             arch,
+		Fetcher:          fetcher,
+		PublisherMapping: testDigPublishers,
 	})
 
 	spec := PackageSpec{
@@ -217,9 +226,10 @@ func TestDiggerProgress(t *testing.T) {
 	fetcher := NewFetcherWithClient(httpClient, "")
 
 	digger := NewDigger(DigConfig{
-		OutputDir: outputDir,
-		Arch:      arch,
-		Fetcher:   fetcher,
+		OutputDir:        outputDir,
+		Arch:             arch,
+		Fetcher:          fetcher,
+		PublisherMapping: testDigPublishers,
 	})
 
 	spec := PackageSpec{
@@ -267,9 +277,10 @@ func TestDiggerComponentDocs(t *testing.T) {
 	fetcher := NewFetcherWithClient(httpClient, "")
 
 	digger := NewDigger(DigConfig{
-		OutputDir: outputDir,
-		Arch:      arch,
-		Fetcher:   fetcher,
+		OutputDir:        outputDir,
+		Arch:             arch,
+		Fetcher:          fetcher,
+		PublisherMapping: testDigPublishers,
 	})
 
 	spec := PackageSpec{
