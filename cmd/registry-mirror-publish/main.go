@@ -10,26 +10,9 @@ import (
 
 	"github.com/pulumi/registry-mirror-tools/pkg/registrymirror"
 	"github.com/spf13/cobra"
-	"golang.org/x/term"
 )
 
-var noColor = os.Getenv("NO_COLOR") != "" || os.Getenv("CI") != "" || !term.IsTerminal(int(os.Stderr.Fd()))
-
-const (
-	colorReset  = "\033[0m"
-	colorRed    = "\033[31m"
-	colorGreen  = "\033[32m"
-	colorYellow = "\033[33m"
-	colorCyan   = "\033[36m"
-	colorGray   = "\033[90m"
-)
-
-func colored(color, s string) string {
-	if noColor {
-		return s
-	}
-	return color + s + colorReset
-}
+var colors = registrymirror.NewColorWriter(os.Stderr.Fd())
 
 func main() {
 	var (
@@ -118,10 +101,10 @@ Output: JSON lines to stdout (one per package)`,
 
 			progress := func(current, total int, spec registrymirror.PackageSpec, result *registrymirror.PublishResult) {
 				if result == nil {
-					fmt.Fprintf(os.Stderr, "%s Processing %s...\n", colored(colorCyan, fmt.Sprintf("[%d/%d]", current, total)), spec.String())
+					fmt.Fprintf(os.Stderr, "%s Processing %s...\n", colors.Colored(registrymirror.ColorCyan, fmt.Sprintf("[%d/%d]", current, total)), spec.String())
 				} else {
 					jsonBytes, _ := json.Marshal(result)
-					fmt.Println(colored(colorGray, string(jsonBytes)))
+					fmt.Println(string(jsonBytes))
 					switch result.Status {
 					case "published", "dry_run":
 						published++
@@ -139,9 +122,9 @@ Output: JSON lines to stdout (one per package)`,
 			}
 
 			fmt.Fprintf(os.Stderr, "\nDone. %s, %s, %s\n",
-				colored(colorGreen, fmt.Sprintf("Published: %d", published)),
-				colored(colorYellow, fmt.Sprintf("Skipped: %d", skipped)),
-				colored(colorRed, fmt.Sprintf("Failed: %d", failed)))
+				colors.Colored(registrymirror.ColorGreen, fmt.Sprintf("Published: %d", published)),
+				colors.Colored(registrymirror.ColorYellow, fmt.Sprintf("Skipped: %d", skipped)),
+				colors.Colored(registrymirror.ColorRed, fmt.Sprintf("Failed: %d", failed)))
 
 			if failed > 0 {
 				return fmt.Errorf("%d packages failed", failed)

@@ -8,23 +8,9 @@ import (
 
 	"github.com/pulumi/registry-mirror-tools/pkg/registrymirror"
 	"github.com/spf13/cobra"
-	"golang.org/x/term"
 )
 
-var noColor = os.Getenv("NO_COLOR") != "" || os.Getenv("CI") != "" || !term.IsTerminal(int(os.Stdout.Fd()))
-
-const (
-	colorReset = "\033[0m"
-	colorGray  = "\033[90m"
-	colorCyan  = "\033[36m"
-)
-
-func colored(color, s string) string {
-	if noColor {
-		return s
-	}
-	return color + s + colorReset
-}
+var stderrColors = registrymirror.NewColorWriter(os.Stderr.Fd())
 
 var (
 	registryRepo   string
@@ -102,12 +88,12 @@ func run(cmd *cobra.Command, args []string) error {
 		if specs == nil {
 			return
 		}
-		fmt.Fprintf(os.Stderr, "%s %s: %d versions\n", colored(colorCyan, fmt.Sprintf("[%d/%d]", current, total)), pkgName, len(specs))
+		fmt.Fprintf(os.Stderr, "%s %s: %d versions\n", stderrColors.Colored(registrymirror.ColorCyan, fmt.Sprintf("[%d/%d]", current, total)), pkgName, len(specs))
 		if outputFormat == "json" {
 			allSpecs = append(allSpecs, specs...)
 		} else {
 			for _, spec := range specs {
-				fmt.Println(colored(colorGray, spec.String()))
+				fmt.Println(spec.String())
 			}
 		}
 	}
