@@ -2,6 +2,7 @@ package registrymirror
 
 import (
 	"strings"
+	"sync"
 
 	"github.com/Masterminds/semver/v3"
 )
@@ -60,6 +61,7 @@ func (s *ScopeBuilder) Build(opts ScopeOptions) ([]PackageSpec, error) {
 }
 
 // BuildWithProgress enumerates versions and calls progress for each package.
+// Processes packages in parallel for better performance.
 func (s *ScopeBuilder) BuildWithProgress(opts ScopeOptions, progress ScopeProgressFunc) ([]PackageSpec, error) {
 	packages := opts.Packages
 	if len(packages) == 0 {
@@ -70,24 +72,45 @@ func (s *ScopeBuilder) BuildWithProgress(opts ScopeOptions, progress ScopeProgre
 		}
 	}
 
-	var specs []PackageSpec
 	total := len(packages)
-
-	for i, pkgName := range packages {
-		if progress != nil {
-			progress(i+1, total, pkgName, nil)
-		}
-		pkgSpecs, err := s.buildForPackage(pkgName, opts)
-		if err != nil {
-			continue
-		}
-		specs = append(specs, pkgSpecs...)
-		if progress != nil {
-			progress(i+1, total, pkgName, pkgSpecs)
-		}
+	if total == 0 {
+		return nil, nil
 	}
 
-	return specs, nil
+	type result struct {
+		index   int
+		pkgName string
+		specs   []PackageSpec
+	}
+
+	results := make(chan result, total)
+	var wg sync.WaitGroup
+
+	for i, pkgName := range packages {
+		wg.Add(1)
+		go func(idx int, name string) {
+			defer wg.Done()
+			pkgSpecs, _ := s.buildForPackage(name, opts)
+			results <- result{index: idx, pkgName: name, specs: pkgSpecs}
+		}(i, pkgName)
+	}
+
+	go func() {
+		wg.Wait()
+		close(results)
+	}()
+
+	var allSpecs []PackageSpec
+	completed := 0
+	for r := range results {
+		completed++
+		if progress != nil {
+			progress(completed, total, r.pkgName, r.specs)
+		}
+		allSpecs = append(allSpecs, r.specs...)
+	}
+
+	return allSpecs, nil
 }
 
 func (s *ScopeBuilder) buildForPackage(pkgName string, opts ScopeOptions) ([]PackageSpec, error) {

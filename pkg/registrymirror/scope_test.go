@@ -171,9 +171,7 @@ func TestScopeBuilderBuildWithProgress(t *testing.T) {
 	var pkgNames []string
 	progress := func(current, total int, pkgName string, specs []PackageSpec) {
 		progressCalls++
-		if specs == nil {
-			pkgNames = append(pkgNames, pkgName)
-		}
+		pkgNames = append(pkgNames, pkgName)
 	}
 
 	_, err = builder.BuildWithProgress(ScopeOptions{}, progress)
@@ -181,8 +179,8 @@ func TestScopeBuilderBuildWithProgress(t *testing.T) {
 		t.Fatalf("BuildWithProgress() error = %v", err)
 	}
 
-	if progressCalls != 4 {
-		t.Errorf("Progress called %d times, want 4 (before and after for each of 2 packages)", progressCalls)
+	if progressCalls != 2 {
+		t.Errorf("Progress called %d times, want 2 (once per package)", progressCalls)
 	}
 
 	if len(pkgNames) != 2 {

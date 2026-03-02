@@ -132,15 +132,24 @@ Output: JSON lines to stdout (one per package)`,
 					fmt.Fprintf(os.Stderr, "%s Processing %s...\n", colors.Colored(registrymirror.ColorCyan, fmt.Sprintf("[%d/%d]", current, total)), spec.String())
 				} else {
 					jsonBytes, _ := json.Marshal(result)
-					fmt.Println(string(jsonBytes))
+					fmt.Println(colors.Colored(registrymirror.ColorGray, string(jsonBytes)))
+
+					var statusMsg string
 					switch result.Status {
-					case "published", "dry_run":
+					case "published":
 						published++
+						statusMsg = colors.Colored(registrymirror.ColorGreen, "Published")
+					case "dry_run":
+						published++
+						statusMsg = colors.Colored(registrymirror.ColorGreen, "Dry run: would publish")
 					case "skipped":
 						skipped++
+						statusMsg = colors.Colored(registrymirror.ColorYellow, "Skipped: "+result.Reason)
 					case "failed":
 						failed++
+						statusMsg = colors.Colored(registrymirror.ColorRed, "Failed: "+result.Reason)
 					}
+					fmt.Fprintf(os.Stderr, "  %s\n", statusMsg)
 				}
 			}
 
