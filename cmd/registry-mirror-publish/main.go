@@ -199,9 +199,11 @@ func confirmInteractive(specs []registrymirror.PackageSpec) ([]registrymirror.Pa
 		return nil, fmt.Errorf("cannot open /dev/tty for interactive mode: %w", err)
 	}
 	defer tty.Close()
-	reader := bufio.NewReader(tty)
+	return confirmWithReader(specs, bufio.NewReader(tty), os.Stderr)
+}
 
-	fmt.Fprintf(os.Stderr, "\n%d package versions to review. Options: [Y]es, [p]ackage, [a]ll, [n]o/quit\n\n", len(specs))
+func confirmWithReader(specs []registrymirror.PackageSpec, reader *bufio.Reader, w io.Writer) ([]registrymirror.PackageSpec, error) {
+	fmt.Fprintf(w, "\n%d package versions to review. Options: [Y]es, [p]ackage, [a]ll, [n]o/quit\n\n", len(specs))
 
 	approvedPackages := make(map[string]bool)
 	approveAll := false
@@ -215,7 +217,7 @@ func confirmInteractive(specs []registrymirror.PackageSpec) ([]registrymirror.Pa
 			continue
 		}
 
-		fmt.Fprintf(os.Stderr, "%s %s %s: ",
+		fmt.Fprintf(w, "%s %s %s: ",
 			colors.Colored(registrymirror.ColorCyan, fmt.Sprintf("[%d/%d]", i+1, len(specs))),
 			spec.String(),
 			colors.Colored(registrymirror.ColorGray, "[Y/p/a/n]"))
@@ -234,17 +236,17 @@ func confirmInteractive(specs []registrymirror.PackageSpec) ([]registrymirror.Pa
 			approved = append(approved, spec)
 			remaining := countRemaining(specs[i+1:], pkgKey)
 			if remaining > 0 {
-				fmt.Fprintf(os.Stderr, "  (approved %d more versions of %s)\n", remaining, spec.Name)
+				fmt.Fprintf(w, "  (approved %d more versions of %s)\n", remaining, spec.Name)
 			}
 		case "a":
 			approveAll = true
 			approved = append(approved, spec)
-			fmt.Fprintf(os.Stderr, "  (approved all %d remaining versions)\n", len(specs)-i-1)
+			fmt.Fprintf(w, "  (approved all %d remaining versions)\n", len(specs)-i-1)
 		case "n", "q":
-			fmt.Fprintln(os.Stderr, "Aborted")
+			fmt.Fprintln(w, "Aborted")
 			return nil, nil
 		default:
-			fmt.Fprintf(os.Stderr, "  Unknown option %q, skipping this version\n", response)
+			fmt.Fprintf(w, "  Unknown option %q, skipping this version\n", response)
 		}
 	}
 
