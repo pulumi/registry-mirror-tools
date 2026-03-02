@@ -64,12 +64,39 @@ Output: JSON lines to stdout (one per package)`,
 			}
 
 			if len(specs) == 0 {
-				fmt.Fprintln(os.Stderr, "No packages to process")
+				fmt.Fprintln(os.Stderr, "No package versions to process")
 				return nil
 			}
 
+			api := registrymirror.NewAPIClient(apiURL, token)
+			cache := registrymirror.NewAPIPublishedVersionsCache(api)
+
 			if attended {
-				if !confirmSpecs(specs, "publish") {
+				fmt.Fprintf(os.Stderr, "Checking which versions are already published...\n")
+				var unpublished []registrymirror.PackageSpec
+				for _, spec := range specs {
+					published, err := cache.IsPublished(spec)
+					if err != nil {
+						return fmt.Errorf("failed to check published status for %s: %w", spec.String(), err)
+					}
+					if !published {
+						unpublished = append(unpublished, spec)
+					}
+				}
+
+				if len(unpublished) == 0 {
+					fmt.Fprintf(os.Stderr, "All %d package versions are already published\n", len(specs))
+					return nil
+				}
+
+				skippedCount := len(specs) - len(unpublished)
+				if skippedCount > 0 {
+					fmt.Fprintf(os.Stderr, "Skipping %d already-published versions\n", skippedCount)
+				}
+
+				specs = unpublished
+
+				if !confirmSpecs(specs) {
 					fmt.Fprintln(os.Stderr, "Aborted")
 					return nil
 				}
@@ -85,16 +112,17 @@ Output: JSON lines to stdout (one per package)`,
 			}
 
 			publisher := registrymirror.NewPublisher(registrymirror.PublishConfig{
-				RegistryRepo:       registryRepo,
-				APIURL:             apiURL,
-				Token:              token,
-				GithubToken:        githubToken,
-				NoResolveDeps:      noResolveDeps,
-				MaxDependencyDepth: maxDependencyDepth,
-				MaxRetries:         maxRetries,
-				DryRun:             dryRun,
-				KeepArtifacts:      keepArtifacts,
-				TempDir:            tempDir,
+				RegistryRepo:           registryRepo,
+				APIURL:                 apiURL,
+				Token:                  token,
+				GithubToken:            githubToken,
+				NoResolveDeps:          noResolveDeps,
+				MaxDependencyDepth:     maxDependencyDepth,
+				MaxRetries:             maxRetries,
+				DryRun:                 dryRun,
+				KeepArtifacts:          keepArtifacts,
+				TempDir:                tempDir,
+				PublishedVersionsCache: cache,
 			})
 
 			var published, skipped, failed int
@@ -151,8 +179,8 @@ Output: JSON lines to stdout (one per package)`,
 	}
 }
 
-func confirmSpecs(specs []registrymirror.PackageSpec, action string) bool {
-	fmt.Fprintf(os.Stderr, "\nPackages to %s (%d total):\n", action, len(specs))
+func confirmSpecs(specs []registrymirror.PackageSpec) bool {
+	fmt.Fprintf(os.Stderr, "\nPackage versions to publish (%d):\n", len(specs))
 
 	if len(specs) <= 30 {
 		for _, spec := range specs {
