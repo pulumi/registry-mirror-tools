@@ -8,9 +8,10 @@ import (
 
 	"github.com/pulumi/registry-mirror-tools/pkg/registrymirror"
 	"github.com/spf13/cobra"
+	"golang.org/x/term"
 )
 
-var noColor = os.Getenv("NO_COLOR") != "" || os.Getenv("CI") != ""
+var noColor = os.Getenv("NO_COLOR") != "" || os.Getenv("CI") != "" || !term.IsTerminal(int(os.Stdout.Fd()))
 
 const (
 	colorReset = "\033[0m"
