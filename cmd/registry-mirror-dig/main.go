@@ -102,6 +102,7 @@ Output: Hugo-compatible files written to --output directory`,
 	cmd.Flags().BoolVar(&skipExisting, "skip-existing", false, "Don't re-fetch if output already exists")
 	cmd.Flags().BoolVar(&attended, "attended", false, "Interactive mode: show packages and confirm before processing")
 
+	cmd.SilenceUsage = true
 	if err := cmd.Execute(); err != nil {
 		os.Exit(1)
 	}
@@ -109,17 +110,47 @@ Output: Hugo-compatible files written to --output directory`,
 
 func confirmSpecs(specs []registrymirror.PackageSpec, action string) bool {
 	fmt.Fprintf(os.Stderr, "\nPackages to %s (%d total):\n", action, len(specs))
-	limit := 10
-	for i, spec := range specs {
-		if i >= limit {
-			fmt.Fprintf(os.Stderr, "  ... and %d more\n", len(specs)-limit)
-			break
+
+	if len(specs) <= 30 {
+		for _, spec := range specs {
+			fmt.Fprintf(os.Stderr, "  %s\n", spec.String())
 		}
-		fmt.Fprintf(os.Stderr, "  %s\n", spec.String())
+	} else {
+		type pkgGroup struct {
+			key      string
+			versions []string
+		}
+		var groups []pkgGroup
+		groupIdx := make(map[string]int)
+
+		for _, spec := range specs {
+			key := fmt.Sprintf("%s/%s/%s", spec.Source, spec.Publisher, spec.Name)
+			if idx, ok := groupIdx[key]; ok {
+				groups[idx].versions = append(groups[idx].versions, spec.Version)
+			} else {
+				groupIdx[key] = len(groups)
+				groups = append(groups, pkgGroup{key: key, versions: []string{spec.Version}})
+			}
+		}
+
+		for _, g := range groups {
+			if len(g.versions) == 1 {
+				fmt.Fprintf(os.Stderr, "  %s@%s\n", g.key, g.versions[0])
+			} else {
+				fmt.Fprintf(os.Stderr, "  %s: %d versions (%s ... %s)\n", g.key, len(g.versions), g.versions[0], g.versions[len(g.versions)-1])
+			}
+		}
 	}
+
 	fmt.Fprintf(os.Stderr, "\nProceed? [y/N]: ")
 
-	reader := bufio.NewReader(os.Stdin)
+	tty, err := os.Open("/dev/tty")
+	if err != nil {
+		return false
+	}
+	defer tty.Close()
+
+	reader := bufio.NewReader(tty)
 	response, err := reader.ReadString('\n')
 	if err != nil {
 		return false

@@ -12,9 +12,14 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+// HTTPClient is an interface for HTTP operations, allowing test fakes.
+type HTTPClient interface {
+	Do(req *http.Request) (*http.Response, error)
+}
+
 // Fetcher handles HTTP requests for schemas and docs.
 type Fetcher struct {
-	client      *http.Client
+	client      HTTPClient
 	githubToken string
 }
 
@@ -24,6 +29,14 @@ func NewFetcher(githubToken string) *Fetcher {
 		client: &http.Client{
 			Timeout: 30 * time.Second,
 		},
+		githubToken: githubToken,
+	}
+}
+
+// NewFetcherWithClient creates a fetcher with a custom HTTP client.
+func NewFetcherWithClient(client HTTPClient, githubToken string) *Fetcher {
+	return &Fetcher{
+		client:      client,
 		githubToken: githubToken,
 	}
 }

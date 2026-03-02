@@ -14,11 +14,12 @@ import (
 
 // Publisher handles publishing packages to the registry API.
 type Publisher struct {
-	arch      *GitArchaeologist
-	fetcher   *Fetcher
-	api       *APIClient
-	config    PublishConfig
-	published map[string]bool
+	arch                   *GitArchaeologist
+	fetcher                *Fetcher
+	api                    *APIClient
+	config                 PublishConfig
+	publishedThisSession   map[string]bool
+	publishedVersionsCache PublishedVersionsCache
 }
 
 // PublishConfig configures the publisher.
@@ -33,6 +34,8 @@ type PublishConfig struct {
 	DryRun             bool
 	KeepArtifacts      bool
 	TempDir            string
+
+	PublishedVersionsCache PublishedVersionsCache
 }
 
 // NewPublisher creates a new publisher.
@@ -43,12 +46,21 @@ func NewPublisher(cfg PublishConfig) *Publisher {
 	if cfg.MaxRetries == 0 {
 		cfg.MaxRetries = 3
 	}
+
+	api := NewAPIClient(cfg.APIURL, cfg.Token)
+
+	cache := cfg.PublishedVersionsCache
+	if cache == nil {
+		cache = NewAPIPublishedVersionsCache(api)
+	}
+
 	return &Publisher{
-		arch:      NewGitArchaeologist(cfg.RegistryRepo),
-		fetcher:   NewFetcher(cfg.GithubToken),
-		api:       NewAPIClient(cfg.APIURL, cfg.Token),
-		config:    cfg,
-		published: make(map[string]bool),
+		arch:                   NewGitArchaeologist(cfg.RegistryRepo),
+		fetcher:                NewFetcher(cfg.GithubToken),
+		api:                    api,
+		config:                 cfg,
+		publishedThisSession:   make(map[string]bool),
+		publishedVersionsCache: cache,
 	}
 }
 
@@ -83,7 +95,7 @@ func (p *Publisher) PublishWithProgress(specs []PackageSpec, progress ProgressFu
 func (p *Publisher) publishOne(spec PackageSpec, depth int) PublishResult {
 	key := spec.String()
 
-	if p.published[key] {
+	if p.publishedThisSession[key] {
 		return PublishResult{
 			Source:      spec.Source,
 			Publisher:   spec.Publisher,
@@ -104,6 +116,21 @@ func (p *Publisher) publishOne(spec PackageSpec, depth int) PublishResult {
 			Version:   spec.Version,
 			Status:    "failed",
 			Reason:    "max_dependency_depth_exceeded",
+		}
+	}
+
+	alreadyPublished, err := p.publishedVersionsCache.IsPublished(spec)
+	if err == nil && alreadyPublished {
+		p.publishedThisSession[key] = true
+		return PublishResult{
+			Source:      spec.Source,
+			Publisher:   spec.Publisher,
+			Package:     spec.Name,
+			Version:     spec.Version,
+			Status:      "skipped",
+			Reason:      "already_published",
+			ConsoleURL:  p.buildConsoleURL(spec),
+			RegistryURL: spec.RegistryURL(),
 		}
 	}
 
@@ -156,7 +183,7 @@ func (p *Publisher) publishOne(spec PackageSpec, depth int) PublishResult {
 		depKey := depSpec.String()
 		exists, _ := p.api.CheckVersionExists(depSpec.Source, depSpec.Publisher, depSpec.Name, depSpec.Version)
 
-		if !exists && !p.published[depKey] {
+		if !exists && !p.publishedThisSession[depKey] {
 			depResult := p.publishOne(depSpec, depth+1)
 			if depResult.Status == "failed" {
 				result.Status = "failed"
@@ -192,7 +219,7 @@ func (p *Publisher) publishOne(spec PackageSpec, depth int) PublishResult {
 		result.Status = "dry_run"
 		result.ConsoleURL = p.buildConsoleURL(spec)
 		result.RegistryURL = spec.RegistryURL()
-		p.published[key] = true
+		p.publishedThisSession[key] = true
 		return result
 	}
 
@@ -203,7 +230,7 @@ func (p *Publisher) publishOne(spec PackageSpec, depth int) PublishResult {
 		result.Reason = "already_published"
 		result.ConsoleURL = p.buildConsoleURL(spec)
 		result.RegistryURL = spec.RegistryURL()
-		p.published[key] = true
+		p.publishedThisSession[key] = true
 		return result
 	}
 
@@ -216,7 +243,7 @@ func (p *Publisher) publishOne(spec PackageSpec, depth int) PublishResult {
 	result.Status = "published"
 	result.ConsoleURL = p.buildConsoleURL(spec)
 	result.RegistryURL = spec.RegistryURL()
-	p.published[key] = true
+	p.publishedThisSession[key] = true
 
 	return result
 }

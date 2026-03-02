@@ -10,6 +10,8 @@ import (
 	"github.com/spf13/cobra"
 )
 
+var stderrColors = registrymirror.NewColorWriter(os.Stderr.Fd())
+
 var (
 	registryRepo   string
 	packages       string
@@ -50,6 +52,7 @@ Examples:
 	rootCmd.Flags().IntVar(&majorCount, "major-count", 0, "Limit to N most recent major versions (requires --latest-per-major)")
 	rootCmd.Flags().StringVar(&outputFormat, "format", "lines", "Output format: 'lines' or 'json'")
 
+	rootCmd.SilenceUsage = true
 	if err := rootCmd.Execute(); err != nil {
 		os.Exit(1)
 	}
@@ -81,7 +84,11 @@ func run(cmd *cobra.Command, args []string) error {
 	}
 
 	var allSpecs []registrymirror.PackageSpec
-	progress := func(pkgName string, specs []registrymirror.PackageSpec) {
+	progress := func(current, total int, pkgName string, specs []registrymirror.PackageSpec) {
+		if specs == nil {
+			return
+		}
+		fmt.Fprintf(os.Stderr, "%s %s: %d versions\n", stderrColors.Colored(registrymirror.ColorCyan, fmt.Sprintf("[%d/%d]", current, total)), pkgName, len(specs))
 		if outputFormat == "json" {
 			allSpecs = append(allSpecs, specs...)
 		} else {

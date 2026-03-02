@@ -12,6 +12,8 @@ import (
 	"github.com/spf13/cobra"
 )
 
+var colors = registrymirror.NewColorWriter(os.Stderr.Fd())
+
 func main() {
 	var (
 		registryRepo       string
@@ -62,15 +64,47 @@ Output: JSON lines to stdout (one per package)`,
 			}
 
 			if len(specs) == 0 {
-				fmt.Fprintln(os.Stderr, "No packages to process")
+				fmt.Fprintln(os.Stderr, "No package versions to process")
 				return nil
 			}
 
+			api := registrymirror.NewAPIClient(apiURL, token)
+			cache := registrymirror.NewAPIPublishedVersionsCache(api)
+
 			if attended {
-				if !confirmSpecs(specs, "publish") {
-					fmt.Fprintln(os.Stderr, "Aborted")
+				fmt.Fprintf(os.Stderr, "Checking which versions are already published...\n")
+				var unpublished []registrymirror.PackageSpec
+				for _, spec := range specs {
+					published, err := cache.IsPublished(spec)
+					if err != nil {
+						return fmt.Errorf("failed to check published status for %s: %w", spec.String(), err)
+					}
+					if !published {
+						unpublished = append(unpublished, spec)
+					}
+				}
+
+				if len(unpublished) == 0 {
+					fmt.Fprintf(os.Stderr, "All %d package versions are already published\n", len(specs))
 					return nil
 				}
+
+				skippedCount := len(specs) - len(unpublished)
+				if skippedCount > 0 {
+					fmt.Fprintf(os.Stderr, "Skipping %d already-published versions\n", skippedCount)
+				}
+
+				specs = unpublished
+
+				approved, err := confirmInteractive(specs)
+				if err != nil {
+					return err
+				}
+				if len(approved) == 0 {
+					fmt.Fprintln(os.Stderr, "No versions selected")
+					return nil
+				}
+				specs = approved
 			}
 
 			var tempDir string
@@ -83,34 +117,44 @@ Output: JSON lines to stdout (one per package)`,
 			}
 
 			publisher := registrymirror.NewPublisher(registrymirror.PublishConfig{
-				RegistryRepo:       registryRepo,
-				APIURL:             apiURL,
-				Token:              token,
-				GithubToken:        githubToken,
-				NoResolveDeps:      noResolveDeps,
-				MaxDependencyDepth: maxDependencyDepth,
-				MaxRetries:         maxRetries,
-				DryRun:             dryRun,
-				KeepArtifacts:      keepArtifacts,
-				TempDir:            tempDir,
+				RegistryRepo:           registryRepo,
+				APIURL:                 apiURL,
+				Token:                  token,
+				GithubToken:            githubToken,
+				NoResolveDeps:          noResolveDeps,
+				MaxDependencyDepth:     maxDependencyDepth,
+				MaxRetries:             maxRetries,
+				DryRun:                 dryRun,
+				KeepArtifacts:          keepArtifacts,
+				TempDir:                tempDir,
+				PublishedVersionsCache: cache,
 			})
 
-			enc := json.NewEncoder(os.Stdout)
 			var published, skipped, failed int
 
 			progress := func(current, total int, spec registrymirror.PackageSpec, result *registrymirror.PublishResult) {
 				if result == nil {
-					fmt.Fprintf(os.Stderr, "[%d/%d] Processing %s...\n", current, total, spec.String())
+					fmt.Fprintf(os.Stderr, "%s Processing %s...\n", colors.Colored(registrymirror.ColorCyan, fmt.Sprintf("[%d/%d]", current, total)), spec.String())
 				} else {
-					enc.Encode(result)
+					jsonBytes, _ := json.Marshal(result)
+					fmt.Println(colors.Colored(registrymirror.ColorGray, string(jsonBytes)))
+
+					var statusMsg string
 					switch result.Status {
-					case "published", "dry_run":
+					case "published":
 						published++
+						statusMsg = colors.Colored(registrymirror.ColorGreen, "Published")
+					case "dry_run":
+						published++
+						statusMsg = colors.Colored(registrymirror.ColorGreen, "Dry run: would publish")
 					case "skipped":
 						skipped++
+						statusMsg = colors.Colored(registrymirror.ColorYellow, "Skipped: "+result.Reason)
 					case "failed":
 						failed++
+						statusMsg = colors.Colored(registrymirror.ColorRed, "Failed: "+result.Reason)
 					}
+					fmt.Fprintf(os.Stderr, "  %s\n", statusMsg)
 				}
 			}
 
@@ -119,7 +163,10 @@ Output: JSON lines to stdout (one per package)`,
 				return err
 			}
 
-			fmt.Fprintf(os.Stderr, "\nDone. Published: %d, Skipped: %d, Failed: %d\n", published, skipped, failed)
+			fmt.Fprintf(os.Stderr, "\nDone. %s, %s, %s\n",
+				colors.Colored(registrymirror.ColorGreen, fmt.Sprintf("Published: %d", published)),
+				colors.Colored(registrymirror.ColorYellow, fmt.Sprintf("Skipped: %d", skipped)),
+				colors.Colored(registrymirror.ColorRed, fmt.Sprintf("Failed: %d", failed)))
 
 			if failed > 0 {
 				return fmt.Errorf("%d packages failed", failed)
@@ -138,32 +185,83 @@ Output: JSON lines to stdout (one per package)`,
 	cmd.Flags().IntVar(&maxRetries, "max-retries", 3, "Retries per package for transient errors")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "Show what would be published without publishing")
 	cmd.Flags().BoolVar(&keepArtifacts, "keep-artifacts", false, "Keep dug artifacts in temp dir (for debugging)")
-	cmd.Flags().BoolVar(&attended, "attended", false, "Interactive mode: show packages and confirm before processing")
+	cmd.Flags().BoolVar(&attended, "attended", false, "Interactive mode: confirm each version ([Y]es, [p]ackage, [a]ll, [n]o)")
 
+	cmd.SilenceUsage = true
 	if err := cmd.Execute(); err != nil {
 		os.Exit(1)
 	}
 }
 
-func confirmSpecs(specs []registrymirror.PackageSpec, action string) bool {
-	fmt.Fprintf(os.Stderr, "\nPackages to %s (%d total):\n", action, len(specs))
-	limit := 10
-	for i, spec := range specs {
-		if i >= limit {
-			fmt.Fprintf(os.Stderr, "  ... and %d more\n", len(specs)-limit)
-			break
-		}
-		fmt.Fprintf(os.Stderr, "  %s\n", spec.String())
-	}
-	fmt.Fprintf(os.Stderr, "\nProceed? [y/N]: ")
-
-	reader := bufio.NewReader(os.Stdin)
-	response, err := reader.ReadString('\n')
+func confirmInteractive(specs []registrymirror.PackageSpec) ([]registrymirror.PackageSpec, error) {
+	tty, err := os.Open("/dev/tty")
 	if err != nil {
-		return false
+		return nil, fmt.Errorf("cannot open /dev/tty for interactive mode: %w", err)
 	}
-	response = strings.TrimSpace(strings.ToLower(response))
-	return response == "y" || response == "yes"
+	defer tty.Close()
+	return confirmWithReader(specs, bufio.NewReader(tty), os.Stderr)
+}
+
+func confirmWithReader(specs []registrymirror.PackageSpec, reader *bufio.Reader, w io.Writer) ([]registrymirror.PackageSpec, error) {
+	fmt.Fprintf(w, "\n%d package versions to review. Options: [Y]es, [p]ackage, [a]ll, [n]o/quit\n\n", len(specs))
+
+	approvedPackages := make(map[string]bool)
+	approveAll := false
+
+	var approved []registrymirror.PackageSpec
+	for i, spec := range specs {
+		pkgKey := fmt.Sprintf("%s/%s/%s", spec.Source, spec.Publisher, spec.Name)
+
+		if approveAll || approvedPackages[pkgKey] {
+			approved = append(approved, spec)
+			continue
+		}
+
+		fmt.Fprintf(w, "%s %s %s: ",
+			colors.Colored(registrymirror.ColorCyan, fmt.Sprintf("[%d/%d]", i+1, len(specs))),
+			spec.String(),
+			colors.Colored(registrymirror.ColorGray, "[Y/p/a/n]"))
+
+		response, err := reader.ReadString('\n')
+		if err != nil {
+			return nil, err
+		}
+		response = strings.TrimSpace(strings.ToLower(response))
+
+		switch response {
+		case "", "y":
+			approved = append(approved, spec)
+		case "p":
+			approvedPackages[pkgKey] = true
+			approved = append(approved, spec)
+			remaining := countRemaining(specs[i+1:], pkgKey)
+			if remaining > 0 {
+				fmt.Fprintf(w, "  (approved %d more versions of %s)\n", remaining, spec.Name)
+			}
+		case "a":
+			approveAll = true
+			approved = append(approved, spec)
+			fmt.Fprintf(w, "  (approved all %d remaining versions)\n", len(specs)-i-1)
+		case "n", "q":
+			fmt.Fprintln(w, "Aborted")
+			return nil, nil
+		default:
+			fmt.Fprintf(w, "  Unknown option %q, skipping this version\n", response)
+		}
+	}
+
+	return approved, nil
+}
+
+func countRemaining(specs []registrymirror.PackageSpec, pkgKey string) int {
+	count := 0
+	for _, spec := range specs {
+		key := fmt.Sprintf("%s/%s/%s", spec.Source, spec.Publisher, spec.Name)
+		if key == pkgKey {
+			count++
+		}
+	}
+	return count
 }
 
 func readSpecs() ([]registrymirror.PackageSpec, error) {

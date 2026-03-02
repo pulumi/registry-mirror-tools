@@ -171,4 +171,3 @@ func PackageStatusFromVersion(version string) string {
 	}
 	return "ga"
 }
-

@@ -26,13 +26,26 @@ type DigConfig struct {
 	OutputDir    string
 	GithubToken  string
 	SkipExisting bool
+
+	Arch    *GitArchaeologist
+	Fetcher *Fetcher
 }
 
 // NewDigger creates a new digger.
 func NewDigger(cfg DigConfig) *Digger {
+	arch := cfg.Arch
+	if arch == nil {
+		arch = NewGitArchaeologist(cfg.RegistryRepo)
+	}
+
+	fetcher := cfg.Fetcher
+	if fetcher == nil {
+		fetcher = NewFetcher(cfg.GithubToken)
+	}
+
 	return &Digger{
-		arch:      NewGitArchaeologist(cfg.RegistryRepo),
-		fetcher:   NewFetcher(cfg.GithubToken),
+		arch:      arch,
+		fetcher:   fetcher,
 		outputDir: cfg.OutputDir,
 		skipExist: cfg.SkipExisting,
 		manifest: &Manifest{
@@ -277,7 +290,6 @@ func (d *Digger) writeManifest() error {
 	}
 	return os.WriteFile(filepath.Join(d.outputDir, "manifest.json"), manifestBytes, 0644)
 }
-
 
 func addFrontmatter(content, sourceURL string) string {
 	content = strings.ReplaceAll(content, "\r\n", "\n")
