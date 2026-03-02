@@ -184,3 +184,58 @@ func (c *APIClient) CompletePublish(source, publisher, name, version, operationI
 
 // ErrAlreadyPublished indicates the version is already published.
 var ErrAlreadyPublished = fmt.Errorf("version already published")
+
+// ListPublishedVersions fetches all published versions for a package, handling pagination.
+func (c *APIClient) ListPublishedVersions(source, publisher, name string) ([]string, error) {
+	var versions []string
+	var continuationToken string
+
+	for {
+		url := fmt.Sprintf("%s/api/registry/packages/%s/%s/%s/versions",
+			c.baseURL, source, publisher, name)
+		if continuationToken != "" {
+			url += "?continuationToken=" + continuationToken
+		}
+
+		req, err := http.NewRequest("GET", url, nil)
+		if err != nil {
+			return nil, err
+		}
+
+		resp, err := c.httpClient.Do(req)
+		if err != nil {
+			return nil, err
+		}
+
+		body, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+
+		if resp.StatusCode == http.StatusNotFound {
+			return versions, nil
+		}
+		if resp.StatusCode != http.StatusOK {
+			return nil, fmt.Errorf("list versions failed: %d: %s", resp.StatusCode, string(body))
+		}
+
+		var result struct {
+			Packages []struct {
+				Version string `json:"version"`
+			} `json:"packages"`
+			ContinuationToken *string `json:"continuationToken"`
+		}
+		if err := json.Unmarshal(body, &result); err != nil {
+			return nil, err
+		}
+
+		for _, pkg := range result.Packages {
+			versions = append(versions, pkg.Version)
+		}
+
+		if result.ContinuationToken == nil || *result.ContinuationToken == "" {
+			break
+		}
+		continuationToken = *result.ContinuationToken
+	}
+
+	return versions, nil
+}
