@@ -1,4 +1,4 @@
-.PHONY: all build clean install test lint
+.PHONY: all build clean install test lint format
 
 BINS := registry-mirror-scope registry-mirror-dig registry-mirror-publish
 BINDIR := bin
@@ -22,6 +22,9 @@ test:
 
 lint:
 	golangci-lint run ./...
+
+format:
+	gofmt -w -s ./cmd ./pkg
 
 .PHONY: ensure
 ensure:

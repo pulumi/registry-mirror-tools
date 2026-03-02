@@ -64,9 +64,9 @@ func TestConfirmWithReader(t *testing.T) {
 			wantVers: []string{"5.0.0", "7.0.0"},
 		},
 		{
-			name:     "mixed responses",
-			input:    "y\nn\n",
-			wantNil:  true,
+			name:    "mixed responses",
+			input:   "y\nn\n",
+			wantNil: true,
 		},
 	}
 
