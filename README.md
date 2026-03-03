@@ -209,11 +209,40 @@ go install github.com/pulumi/registry-mirror-tools/cmd/registry-mirror-publish@l
 ### Environment variables
 
 ```bash
-export GITHUB_TOKEN=ghp_...               # Required: for fetching schemas
+export GITHUB_TOKEN=ghp_...               # Recommended: for fetching schemas
 export PULUMI_ACCESS_TOKEN=pul-...        # Required: for publishing
 export PULUMI_API_URL=https://api...      # Optional: defaults to api.pulumi.com
 export CONSOLE_ORG=my-org                 # Optional: org slug for console URLs
 ```
+
+### Pulumi access token
+
+Publishing to the registry requires a Pulumi access token with `RegistryAdmin` site access.
+
+For self-hosted Pulumi Cloud instances, a site administrator must grant this access:
+
+```bash
+pulumi-admin users set-access <username> registry-admin
+```
+
+Then [create a personal access token](https://www.pulumi.com/docs/pulumi-cloud/access-management/access-tokens/) for that user.
+
+The token is used by `registry-mirror-publish` to call the registry API endpoints:
+- `POST /api/registry/packages/{source}/{publisher}/{name}/versions` - start publish
+- `POST /api/registry/packages/{source}/{publisher}/{name}/versions/{version}/complete` - complete publish
+
+### GitHub token
+
+The GitHub token is used to fetch schemas and docs from `raw.githubusercontent.com`. It is optional but recommended.
+
+Without a token, GitHub's rate limit is 60 requests per hour per IP address. With a token, the limit increases to 5,000 requests per hour. For bulk operations, you will likely hit the unauthenticated limit.
+
+To work without a GitHub token:
+- Limit concurrency: `--concurrency 1`
+- Process fewer packages per run
+- Space out runs to stay under 60 requests/hour
+
+To create a token, go to [GitHub Settings > Developer settings > Personal access tokens](https://github.com/settings/tokens). No special scopes are required for reading public repositories.
 
 ## Reference
 
