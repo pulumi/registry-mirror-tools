@@ -17,14 +17,22 @@ Typical flow: `discover` outputs package specs with URLs, `publish` reads them f
 
 ## Examples
 
-All examples assume [environment variables](#environment-variables) are set.
+All examples assume [environment variables](#environment-variables) are set and you have a local clone of the registry:
+
+```bash
+git clone --filter=blob:none --sparse https://github.com/pulumi/registry.git --branch master
+cd registry
+git sparse-checkout set themes/default/data/registry/packages tools/resourcedocsgen/pkg/publishers
+```
+
+This creates a ~22MB partial clone. Blobs are fetched on demand as discover reads history.
 
 ### Publish a specific version
 
 Discover and publish a single package version:
 
 ```bash
-echo "pulumi/pulumi/aws@6.50.0" | registry-mirror-discover /path/to/registry | registry-mirror-publish
+echo "pulumi/pulumi/aws@6.50.0" | registry-mirror-discover ./registry | registry-mirror-publish
 ```
 
 ### Discover versions
@@ -32,7 +40,7 @@ echo "pulumi/pulumi/aws@6.50.0" | registry-mirror-discover /path/to/registry | r
 Use `discover` to find versions from the registry repo's git history. Here we get the latest version of the `random` package (`--minor-count 1` means one version per major):
 
 ```bash
-registry-mirror-discover /path/to/registry --packages random --minor-count 1
+registry-mirror-discover ./registry --packages random --minor-count 1
 ```
 
 Output is NDJSON (newline-delimited JSON) with schema URLs:
@@ -43,7 +51,7 @@ Output is NDJSON (newline-delimited JSON) with schema URLs:
 Pipe to `publish`:
 
 ```bash
-registry-mirror-discover /path/to/registry --packages random --minor-count 1 | registry-mirror-publish
+registry-mirror-discover ./registry --packages random --minor-count 1 | registry-mirror-publish
 ```
 
 ### Filter versions
@@ -51,7 +59,7 @@ registry-mirror-discover /path/to/registry --packages random --minor-count 1 | r
 Get the latest 3 major versions of multiple packages:
 
 ```bash
-registry-mirror-discover /path/to/registry \
+registry-mirror-discover ./registry \
   --packages aws,gcp,azure-native,kubernetes,random \
   --minor-count 1 \
   --major-count 3 | \
@@ -61,7 +69,7 @@ registry-mirror-discover /path/to/registry \
 Or filter by semver range:
 
 ```bash
-registry-mirror-discover /path/to/registry --packages aws --versions ">=6.0.0" | registry-mirror-publish
+registry-mirror-discover ./registry --packages aws --versions ">=6.0.0" | registry-mirror-publish
 ```
 
 ### Preview with dry-run
@@ -69,7 +77,7 @@ registry-mirror-discover /path/to/registry --packages aws --versions ">=6.0.0" |
 See what would be published without actually publishing:
 
 ```bash
-registry-mirror-discover /path/to/registry --packages aws --minor-count 1 --major-count 2 | \
+registry-mirror-discover ./registry --packages aws --minor-count 1 --major-count 2 | \
   registry-mirror-publish --dry-run
 ```
 
@@ -78,7 +86,7 @@ registry-mirror-discover /path/to/registry --packages aws --minor-count 1 --majo
 Review and approve each version before publishing:
 
 ```bash
-registry-mirror-discover /path/to/registry --packages aws,random --major-count 1 | \
+registry-mirror-discover ./registry --packages aws,random --major-count 1 | \
   registry-mirror-publish --attended
 ```
 
@@ -87,7 +95,7 @@ registry-mirror-discover /path/to/registry --packages aws,random --major-count 1
 Use discover to get schema URLs for building versioned documentation:
 
 ```bash
-registry-mirror-discover /path/to/registry \
+registry-mirror-discover ./registry \
   --packages aws,gcp,azure-native,kubernetes \
   --minor-count 1 \
   --major-count 3 | while read pkg; do
