@@ -33,10 +33,9 @@ jobs:
           PULUMI_ACCESS_TOKEN: ${{ secrets.PULUMI_ACCESS_TOKEN }}
           PULUMI_API_URL: https://api.your-instance.com
         run: |
-          CHANGED=$(git diff --name-only HEAD~1 -- 'themes/default/data/registry/packages/*.yaml' | \
-            sed 's|.*/||; s|\.yaml$||' | paste -sd,)
-          registry-mirror-scope --packages "$CHANGED" --minor-count 1 | \
-            registry-mirror-publish
+          for file in $(git diff --name-only HEAD~1 'themes/default/data/registry/packages/*.yaml'); do
+            registry-mirror-scope --packages "$(basename "$file" .yaml)" --minor-count 1
+          done | registry-mirror-publish
 ```
 
 ### Backfill a mirror
