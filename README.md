@@ -87,6 +87,41 @@ ls /tmp/artifacts/random/4.15.0/
 # -> random.yaml  schema.json  _index.md
 ```
 
+## Development
+
+### With Nix
+
+Enter the development shell with all required tools:
+
+```bash
+nix develop
+```
+
+Or with [direnv](https://direnv.net/), add `use flake` to `.envrc`.
+
+Tools provided:
+
+- [Go](https://go.dev/) (1.25+)
+- [gopls](https://github.com/golang/tools/tree/master/gopls), [gotools](https://pkg.go.dev/golang.org/x/tools) (editor integration)
+- [golangci-lint](https://golangci-lint.run/) (linting)
+- [git](https://git-scm.com/) (required for git archaeology)
+- [prek](https://github.com/j178/prek) (pre-commit hooks)
+
+### Without Nix
+
+Install the following:
+
+- Go 1.25+
+- golangci-lint
+- git
+
+Then install pre-commit hooks manually:
+
+```bash
+go install github.com/j178/prek@latest
+prek install
+```
+
 ## Setup
 
 ### Prerequisites
