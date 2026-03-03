@@ -263,11 +263,10 @@ Input modes:
 
 ### registry-mirror-publish
 
-Publishes packages to the registry API.
+Publishes packages to the registry API. Requires `PULUMI_API_URL` and `PULUMI_ACCESS_TOKEN` environment variables.
 
 | Flag | Description |
 |------|-------------|
-| `--api-url` | Registry API URL (required, no default) |
 | `--dry-run` | Show what would be published |
 | `--attended` | Interactive confirmation prompt |
 | `--concurrency` | Parallel workers (default: 4) |

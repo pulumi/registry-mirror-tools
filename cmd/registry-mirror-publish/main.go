@@ -29,9 +29,6 @@ func init() {
 
 func main() {
 	var (
-		apiURL             string
-		token              string
-		githubToken        string
 		noResolveDeps      bool
 		maxDependencyDepth int
 		maxRetries         int
@@ -39,6 +36,10 @@ func main() {
 		dryRun             bool
 		attended           bool
 	)
+
+	apiURL := os.Getenv("PULUMI_API_URL")
+	token := os.Getenv("PULUMI_ACCESS_TOKEN")
+	githubToken := os.Getenv("GITHUB_TOKEN")
 
 	cmd := &cobra.Command{
 		Use:   "registry-mirror-publish",
@@ -217,9 +218,6 @@ Output: JSON lines to stdout (one per package)`,
 		},
 	}
 
-	cmd.Flags().StringVar(&apiURL, "api-url", os.Getenv("PULUMI_API_URL"), "Registry API URL (required)")
-	cmd.Flags().StringVar(&token, "token", os.Getenv("PULUMI_ACCESS_TOKEN"), "API token")
-	cmd.Flags().StringVar(&githubToken, "github-token", os.Getenv("GITHUB_TOKEN"), "GitHub token for rate limits")
 	cmd.Flags().BoolVar(&noResolveDeps, "no-resolve-deps", false, "Fail instead of auto-resolving dependencies")
 	cmd.Flags().IntVar(&maxDependencyDepth, "max-dependency-depth", 5, "Max recursion depth for dependencies")
 	cmd.Flags().IntVar(&maxRetries, "max-retries", 3, "Retries per package for transient errors")
