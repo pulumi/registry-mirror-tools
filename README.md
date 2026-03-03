@@ -24,7 +24,7 @@ All examples assume [environment variables](#environment-variables) are set.
 Discover and publish a single package version:
 
 ```bash
-echo "pulumi/pulumi/aws@6.50.0" | registry-mirror-discover | registry-mirror-publish
+echo "pulumi/pulumi/aws@6.50.0" | registry-mirror-discover /path/to/registry | registry-mirror-publish
 ```
 
 ### Discover versions
@@ -32,7 +32,7 @@ echo "pulumi/pulumi/aws@6.50.0" | registry-mirror-discover | registry-mirror-pub
 Use `discover` to find versions from the registry repo's git history. Here we get the latest version of the `random` package (`--minor-count 1` means one version per major):
 
 ```bash
-registry-mirror-discover --packages random --minor-count 1
+registry-mirror-discover /path/to/registry --packages random --minor-count 1
 ```
 
 Output is NDJSON (newline-delimited JSON) with schema URLs:
@@ -43,7 +43,7 @@ Output is NDJSON (newline-delimited JSON) with schema URLs:
 Pipe to `publish`:
 
 ```bash
-registry-mirror-discover --packages random --minor-count 1 | registry-mirror-publish
+registry-mirror-discover /path/to/registry --packages random --minor-count 1 | registry-mirror-publish
 ```
 
 ### Filter versions
@@ -51,7 +51,7 @@ registry-mirror-discover --packages random --minor-count 1 | registry-mirror-pub
 Get the latest 3 major versions of multiple packages:
 
 ```bash
-registry-mirror-discover \
+registry-mirror-discover /path/to/registry \
   --packages aws,gcp,azure-native,kubernetes,random \
   --minor-count 1 \
   --major-count 3 | \
@@ -61,7 +61,7 @@ registry-mirror-discover \
 Or filter by semver range:
 
 ```bash
-registry-mirror-discover --packages aws --versions ">=6.0.0" | registry-mirror-publish
+registry-mirror-discover /path/to/registry --packages aws --versions ">=6.0.0" | registry-mirror-publish
 ```
 
 ### Preview with dry-run
@@ -69,7 +69,7 @@ registry-mirror-discover --packages aws --versions ">=6.0.0" | registry-mirror-p
 See what would be published without actually publishing:
 
 ```bash
-registry-mirror-discover --packages aws --minor-count 1 --major-count 2 | \
+registry-mirror-discover /path/to/registry --packages aws --minor-count 1 --major-count 2 | \
   registry-mirror-publish --dry-run
 ```
 
@@ -78,7 +78,7 @@ registry-mirror-discover --packages aws --minor-count 1 --major-count 2 | \
 Review and approve each version before publishing:
 
 ```bash
-registry-mirror-discover --packages aws,random --major-count 1 | \
+registry-mirror-discover /path/to/registry --packages aws,random --major-count 1 | \
   registry-mirror-publish --attended
 ```
 
@@ -87,7 +87,7 @@ registry-mirror-discover --packages aws,random --major-count 1 | \
 Use discover to get schema URLs for building versioned documentation:
 
 ```bash
-registry-mirror-discover \
+registry-mirror-discover /path/to/registry \
   --packages aws,gcp,azure-native,kubernetes \
   --minor-count 1 \
   --major-count 3 | while read pkg; do
@@ -129,13 +129,12 @@ jobs:
 
       - name: Publish changed packages
         env:
-          REGISTRY_REPO: ${{ github.workspace }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PULUMI_ACCESS_TOKEN: ${{ secrets.PULUMI_ACCESS_TOKEN }}
           PULUMI_API_URL: https://api.your-instance.com
         run: |
           for file in $(git diff --name-only HEAD~1 'themes/default/data/registry/packages/*.yaml'); do
-            registry-mirror-discover --packages "$(basename "$file" .yaml)" --minor-count 1
+            registry-mirror-discover . --packages "$(basename "$file" .yaml)" --minor-count 1
           done | registry-mirror-publish
 ```
 
@@ -197,16 +196,19 @@ go install github.com/pulumi/registry-mirror-tools/cmd/registry-mirror-publish@l
 ### Environment variables
 
 ```bash
-export REGISTRY_REPO=/path/to/registry    # Required: local registry clone
 export GITHUB_TOKEN=ghp_...               # Required: for fetching schemas
 export PULUMI_ACCESS_TOKEN=pul-...        # Required: for publishing
 export PULUMI_API_URL=https://api...      # Optional: defaults to api.pulumi.com
-export CONSOLE_ORG=my-org                 # Optional: org slug for console URLs in output
+export CONSOLE_ORG=my-org                 # Optional: org slug for console URLs
 ```
 
 ## Reference
 
 ### registry-mirror-discover
+
+```
+registry-mirror-discover <registry-repo> [flags]
+```
 
 Discovers package versions from registry git history and resolves schema URLs.
 

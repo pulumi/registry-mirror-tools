@@ -14,7 +14,6 @@ import (
 var stderrColors = registrymirror.NewColorWriter(os.Stderr.Fd())
 
 var (
-	registryRepo string
 	packages     string
 	versionRange string
 	minorCount   int
@@ -24,36 +23,36 @@ var (
 
 func main() {
 	rootCmd := &cobra.Command{
-		Use:   "registry-mirror-discover",
+		Use:   "registry-mirror-discover <registry-repo>",
 		Short: "Discover package versions with schema URLs",
 		Long: `Enumerate package versions from the registry repo history and resolve schema URLs.
 
 Two input modes:
   1. Package names via flags (discovers versions):
-     registry-mirror-discover --packages aws,random --minor-count 1
+     registry-mirror-discover /path/to/registry --packages aws,random --minor-count 1
 
   2. Package specs from stdin (resolves URLs only):
-     echo "pulumi/pulumi/aws@6.0.0" | registry-mirror-discover
+     echo "pulumi/pulumi/aws@6.0.0" | registry-mirror-discover /path/to/registry
 
 Output: NDJSON (newline-delimited JSON) by default, or JSON array with --format json-array`,
 		Example: `  # Discover latest version per major for aws
-  registry-mirror-discover --packages aws --minor-count 1
+  registry-mirror-discover /path/to/registry --packages aws --minor-count 1
 
   # Discover multiple packages
-  registry-mirror-discover --packages aws,gcp,random --minor-count 1 --major-count 3
+  registry-mirror-discover /path/to/registry --packages aws,gcp,random --minor-count 1 --major-count 3
 
   # Filter by semver range
-  registry-mirror-discover --packages aws --versions ">=6.0.0"
+  registry-mirror-discover /path/to/registry --packages aws --versions ">=6.0.0"
 
   # Resolve URLs for specific specs from stdin
-  echo "pulumi/pulumi/aws@6.55.0" | registry-mirror-discover
+  echo "pulumi/pulumi/aws@6.55.0" | registry-mirror-discover /path/to/registry
 
   # Pipe to publish
-  registry-mirror-discover --packages random --minor-count 1 | registry-mirror-publish`,
+  registry-mirror-discover /path/to/registry --packages random --minor-count 1 | registry-mirror-publish`,
+		Args: cobra.ExactArgs(1),
 		RunE: run,
 	}
 
-	rootCmd.Flags().StringVar(&registryRepo, "registry-repo", os.Getenv("REGISTRY_REPO"), "Path to local registry clone (required)")
 	rootCmd.Flags().StringVar(&packages, "packages", "", "Comma-separated package names (or empty for all)")
 	rootCmd.Flags().StringVar(&versionRange, "versions", "", "Semver range filter (e.g., \">=4.0.0\", \"6.x\", \"^5.0.0\")")
 	rootCmd.Flags().IntVar(&minorCount, "minor-count", 0, "Keep N latest minors per major (0 = all versions)")
@@ -67,9 +66,7 @@ Output: NDJSON (newline-delimited JSON) by default, or JSON array with --format 
 }
 
 func run(cmd *cobra.Command, args []string) error {
-	if registryRepo == "" {
-		return fmt.Errorf("--registry-repo or REGISTRY_REPO is required")
-	}
+	registryRepo := args[0]
 
 	publishers, err := registrymirror.LoadPublisherMapping(registryRepo)
 	if err != nil {

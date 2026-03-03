@@ -2,18 +2,15 @@ package main
 
 import (
 	"testing"
+
+	"github.com/pulumi/registry-mirror-tools/pkg/registrymirror"
 )
 
-func TestFlagValidationMissingRegistryRepo(t *testing.T) {
-	registryRepo = ""
-	majorCount = 0
-
-	err := run(nil, nil)
+func TestOutputFormatValidation(t *testing.T) {
+	outputFormat = "invalid"
+	specs := []registrymirror.PackageSpec{{Name: "test"}}
+	err := outputSpecs(specs)
 	if err == nil {
-		t.Fatal("expected error, got nil")
-	}
-	want := "--registry-repo or REGISTRY_REPO is required"
-	if err.Error() != want {
-		t.Errorf("error = %q, want %q", err.Error(), want)
+		t.Fatal("expected error for invalid format")
 	}
 }
