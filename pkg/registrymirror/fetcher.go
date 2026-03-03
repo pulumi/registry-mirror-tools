@@ -12,18 +12,15 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// HTTPClient is an interface for HTTP operations, allowing test fakes.
 type HTTPClient interface {
 	Do(req *http.Request) (*http.Response, error)
 }
 
-// Fetcher handles HTTP requests for schemas and docs.
 type Fetcher struct {
 	client      HTTPClient
 	githubToken string
 }
 
-// NewFetcher creates a new fetcher with optional GitHub token.
 func NewFetcher(githubToken string) *Fetcher {
 	return &Fetcher{
 		client: &http.Client{
@@ -33,7 +30,6 @@ func NewFetcher(githubToken string) *Fetcher {
 	}
 }
 
-// NewFetcherWithClient creates a fetcher with a custom HTTP client.
 func NewFetcherWithClient(client HTTPClient, githubToken string) *Fetcher {
 	return &Fetcher{
 		client:      client,
@@ -41,8 +37,7 @@ func NewFetcherWithClient(client HTTPClient, githubToken string) *Fetcher {
 	}
 }
 
-// FetchSchema retrieves a schema from the given URL.
-// Supports both JSON and YAML schemas - YAML is converted to JSON.
+// FetchSchema converts YAML schemas to JSON since the API only accepts JSON.
 func (f *Fetcher) FetchSchema(url string) ([]byte, error) {
 	body, err := f.fetch(url)
 	if err != nil {
@@ -69,7 +64,6 @@ func (f *Fetcher) FetchSchema(url string) ([]byte, error) {
 	return body, nil
 }
 
-// FetchDocs retrieves documentation markdown from the given URL.
 func (f *Fetcher) FetchDocs(url string) (string, error) {
 	body, err := f.fetch(url)
 	if err != nil {
@@ -78,7 +72,6 @@ func (f *Fetcher) FetchDocs(url string) (string, error) {
 	return string(body), nil
 }
 
-// ExtractBaseProvider extracts parameterization info from a schema.
 func (f *Fetcher) ExtractBaseProvider(schemaBytes []byte) (*BaseProvider, error) {
 	var schema struct {
 		Parameterization *struct {
@@ -141,7 +134,6 @@ func (f *Fetcher) addAuthHeaders(req *http.Request) {
 	}
 }
 
-// BuildSchemaURL constructs the schema URL from package metadata.
 func BuildSchemaURL(pkg *RegistryPackageYAML) string {
 	if pkg.SchemaFileURL != "" {
 		return pkg.SchemaFileURL
@@ -160,7 +152,6 @@ func BuildSchemaURL(pkg *RegistryPackageYAML) string {
 	return ""
 }
 
-// BuildDocsURL constructs the docs URL based on package type and source.
 func BuildDocsURL(pkg *RegistryPackageYAML, source string) string {
 	if source == "opentofu" {
 		parts := strings.Split(pkg.Name, "-")
@@ -183,7 +174,6 @@ func BuildDocsURL(pkg *RegistryPackageYAML, source string) string {
 	return fmt.Sprintf("https://raw.githubusercontent.com/%s/%s/docs/_index.md", repoSlug, version)
 }
 
-// BuildInstallConfigURL constructs the installation-configuration.md URL.
 func BuildInstallConfigURL(pkg *RegistryPackageYAML) string {
 	if pkg.RepoURL == "" {
 		return ""

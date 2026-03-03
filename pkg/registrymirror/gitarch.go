@@ -8,18 +8,20 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// GitArchaeologist performs git history walking on the registry repo.
 type GitArchaeologist struct {
 	repo GitRepo
 }
 
 // NewGitArchaeologist creates a new archaeologist for the given repo path.
+// Deprecated: Use NewGitArchaeologistWithError to handle initialization errors.
 func NewGitArchaeologist(repoPath string) *GitArchaeologist {
-	repo, _ := OpenGitRepo(repoPath)
+	repo, err := OpenGitRepo(repoPath)
+	if err != nil {
+		return &GitArchaeologist{repo: nil}
+	}
 	return &GitArchaeologist{repo: repo}
 }
 
-// NewGitArchaeologistWithError creates a new archaeologist and returns any initialization error.
 func NewGitArchaeologistWithError(repoPath string) (*GitArchaeologist, error) {
 	repo, err := OpenGitRepo(repoPath)
 	if err != nil {
@@ -28,12 +30,10 @@ func NewGitArchaeologistWithError(repoPath string) (*GitArchaeologist, error) {
 	return &GitArchaeologist{repo: repo}, nil
 }
 
-// NewGitArchaeologistWithRepo creates an archaeologist with a provided GitRepo.
 func NewGitArchaeologistWithRepo(repo GitRepo) *GitArchaeologist {
 	return &GitArchaeologist{repo: repo}
 }
 
-// FindVersionCommit finds the git commit where a package had a specific version.
 func (g *GitArchaeologist) FindVersionCommit(pkgName, version string) (string, error) {
 	if g.repo == nil {
 		return "", fmt.Errorf("repository not initialized")
@@ -66,7 +66,6 @@ func (g *GitArchaeologist) FindVersionCommit(pkgName, version string) (string, e
 	return "", fmt.Errorf("version %s not found in git history for %s", version, pkgName)
 }
 
-// GetPackageAtCommit retrieves the package YAML at a specific commit.
 func (g *GitArchaeologist) GetPackageAtCommit(commit, pkgName string) (*RegistryPackageYAML, error) {
 	if g.repo == nil {
 		return nil, fmt.Errorf("repository not initialized")
@@ -87,7 +86,6 @@ func (g *GitArchaeologist) GetPackageAtCommit(commit, pkgName string) (*Registry
 	return &pkg, nil
 }
 
-// GetDocsAtCommit retrieves docs from the registry repo at a specific commit (for component packages).
 func (g *GitArchaeologist) GetDocsAtCommit(commit, pkgName string) (string, error) {
 	if g.repo == nil {
 		return "", fmt.Errorf("repository not initialized")
@@ -101,7 +99,6 @@ func (g *GitArchaeologist) GetDocsAtCommit(commit, pkgName string) (string, erro
 	return string(content), nil
 }
 
-// GetInstallConfigAtCommit retrieves installation-configuration.md from the registry repo.
 func (g *GitArchaeologist) GetInstallConfigAtCommit(commit, pkgName string) (string, error) {
 	if g.repo == nil {
 		return "", fmt.Errorf("repository not initialized")
@@ -115,7 +112,6 @@ func (g *GitArchaeologist) GetInstallConfigAtCommit(commit, pkgName string) (str
 	return string(content), nil
 }
 
-// ListAllPackages returns all package names from the current HEAD.
 func (g *GitArchaeologist) ListAllPackages() ([]string, error) {
 	if g.repo == nil {
 		return nil, fmt.Errorf("repository not initialized")
@@ -136,12 +132,10 @@ func (g *GitArchaeologist) ListAllPackages() ([]string, error) {
 	return packages, nil
 }
 
-// GetCurrentPackage retrieves the current package YAML from HEAD.
 func (g *GitArchaeologist) GetCurrentPackage(pkgName string) (*RegistryPackageYAML, error) {
 	return g.GetPackageAtCommit("HEAD", pkgName)
 }
 
-// ListVersionHistory returns all historical versions of a package.
 func (g *GitArchaeologist) ListVersionHistory(pkgName string) ([]string, error) {
 	if g.repo == nil {
 		return nil, fmt.Errorf("repository not initialized")
@@ -178,7 +172,6 @@ func (g *GitArchaeologist) ListVersionHistory(pkgName string) ([]string, error) 
 	return versions, nil
 }
 
-// Close releases resources held by the archaeologist.
 func (g *GitArchaeologist) Close() error {
 	if g.repo != nil {
 		return g.repo.Close()

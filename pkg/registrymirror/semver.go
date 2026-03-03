@@ -44,27 +44,49 @@ func FilterByRange(versions []*semver.Version, constraint string) ([]*semver.Ver
 	return filtered, nil
 }
 
-// LatestPerMajor returns the latest version for each major version.
-// Versions should be sorted descending before calling.
-// If majorCount > 0, limits to the N most recent major versions.
-func LatestPerMajor(versions []*semver.Version, majorCount int) []*semver.Version {
+// FilterVersions filters versions by major and minor count.
+// Versions are sorted descending (newest first) before processing.
+// majorCount=0 means all majors, majorCount=N limits to N most recent majors.
+// minorCount=0 means all versions (including patches), minorCount=N keeps N minors per major (latest patch only).
+func FilterVersions(versions []*semver.Version, majorCount, minorCount int) []*semver.Version {
 	SortVersions(versions)
 
-	seen := make(map[uint64]bool)
+	type majorMinor struct {
+		major uint64
+		minor uint64
+	}
+
+	seenMajors := make(map[uint64]int)
+	seenMinors := make(map[majorMinor]bool)
 	var majorsInOrder []uint64
 	var result []*semver.Version
 
 	for _, v := range versions {
 		major := v.Major()
-		if !seen[major] {
-			seen[major] = true
-			majorsInOrder = append(majorsInOrder, major)
-			result = append(result, v)
-		}
-	}
+		minor := v.Minor()
+		mm := majorMinor{major, minor}
 
-	if majorCount > 0 && len(result) > majorCount {
-		result = result[:majorCount]
+		if majorCount > 0 && len(majorsInOrder) >= majorCount && seenMajors[major] == 0 {
+			continue
+		}
+
+		if minorCount > 0 {
+			if seenMajors[major] >= minorCount {
+				continue
+			}
+			if seenMinors[mm] {
+				continue
+			}
+		}
+
+		if seenMajors[major] == 0 {
+			majorsInOrder = append(majorsInOrder, major)
+		}
+		if !seenMinors[mm] {
+			seenMajors[major]++
+			seenMinors[mm] = true
+		}
+		result = append(result, v)
 	}
 
 	return result

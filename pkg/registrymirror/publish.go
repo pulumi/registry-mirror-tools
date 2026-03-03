@@ -7,23 +7,24 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"gopkg.in/yaml.v3"
 )
 
-// Publisher handles publishing packages to the registry API.
 type Publisher struct {
 	arch                   *GitArchaeologist
 	fetcher                *Fetcher
 	api                    *APIClient
 	config                 PublishConfig
 	publishers             PublisherMapping
+	mu                     sync.Mutex
+	inFlight               map[string]bool
 	publishedThisSession   map[string]bool
 	publishedVersionsCache PublishedVersionsCache
 }
 
-// PublishConfig configures the publisher.
 type PublishConfig struct {
 	RegistryRepo       string
 	APIURL             string
@@ -35,12 +36,16 @@ type PublishConfig struct {
 	DryRun             bool
 	KeepArtifacts      bool
 	TempDir            string
+	Concurrency        int
 
 	PublisherMapping       PublisherMapping
 	PublishedVersionsCache PublishedVersionsCache
+
+	Arch    *GitArchaeologist
+	Fetcher *Fetcher
+	API     *APIClient
 }
 
-// NewPublisher creates a new publisher.
 func NewPublisher(cfg PublishConfig) *Publisher {
 	if cfg.PublisherMapping == nil {
 		panic("PublisherMapping is required")
@@ -52,7 +57,20 @@ func NewPublisher(cfg PublishConfig) *Publisher {
 		cfg.MaxRetries = 3
 	}
 
-	api := NewAPIClient(cfg.APIURL, cfg.Token)
+	api := cfg.API
+	if api == nil {
+		api = NewAPIClient(cfg.APIURL, cfg.Token)
+	}
+
+	arch := cfg.Arch
+	if arch == nil {
+		arch = NewGitArchaeologist(cfg.RegistryRepo)
+	}
+
+	fetcher := cfg.Fetcher
+	if fetcher == nil {
+		fetcher = NewFetcher(cfg.GithubToken)
+	}
 
 	cache := cfg.PublishedVersionsCache
 	if cache == nil {
@@ -60,48 +78,142 @@ func NewPublisher(cfg PublishConfig) *Publisher {
 	}
 
 	return &Publisher{
-		arch:                   NewGitArchaeologist(cfg.RegistryRepo),
-		fetcher:                NewFetcher(cfg.GithubToken),
+		arch:                   arch,
+		fetcher:                fetcher,
 		api:                    api,
 		config:                 cfg,
 		publishers:             cfg.PublisherMapping,
+		inFlight:               make(map[string]bool),
 		publishedThisSession:   make(map[string]bool),
 		publishedVersionsCache: cache,
 	}
 }
 
-// ProgressFunc is called for each package before and after processing.
+// ProgressFunc is called twice per package: before (result=nil) and after (result set).
 type ProgressFunc func(current, total int, spec PackageSpec, result *PublishResult)
 
-// Publish processes a list of package specs and publishes them.
 func (p *Publisher) Publish(specs []PackageSpec) ([]PublishResult, error) {
 	return p.PublishWithProgress(specs, nil)
 }
 
-// PublishWithProgress processes specs and calls progress for each.
-// Progress is called twice per spec: once before (result=nil) and once after (result set).
 func (p *Publisher) PublishWithProgress(specs []PackageSpec, progress ProgressFunc) ([]PublishResult, error) {
-	var results []PublishResult
-	total := len(specs)
-
-	for i, spec := range specs {
-		if progress != nil {
-			progress(i+1, total, spec, nil)
-		}
-		result := p.publishOne(spec, 0)
-		results = append(results, result)
-		if progress != nil {
-			progress(i+1, total, spec, &result)
-		}
+	concurrency := p.config.Concurrency
+	if concurrency < 1 {
+		concurrency = 1
 	}
 
-	return results, nil
+	total := len(specs)
+	workOrder := interleaveByPackage(specs)
+	work := make(chan int)
+	started := make(chan startedNotification, concurrency)
+	results := make(chan indexedResult)
+
+	var wg sync.WaitGroup
+	for i := 0; i < concurrency; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for idx := range work {
+				started <- startedNotification{idx}
+				var logBuf strings.Builder
+				api := p.api.WithLogWriter(&logBuf)
+				result := p.publishOneWithAPI(specs[idx], 0, api)
+				results <- indexedResult{idx, result, logBuf.String()}
+			}
+		}()
+	}
+
+	go func() {
+		for _, idx := range workOrder {
+			work <- idx
+		}
+		close(work)
+		wg.Wait()
+		close(started)
+		close(results)
+	}()
+
+	collected := make([]PublishResult, total)
+	startedCount := 0
+	completed := 0
+
+	for started != nil || results != nil {
+		select {
+		case s, ok := <-started:
+			if !ok {
+				started = nil
+				continue
+			}
+			startedCount++
+			if progress != nil {
+				progress(startedCount, total, specs[s.idx], nil)
+			}
+		case ir, ok := <-results:
+			if !ok {
+				results = nil
+				continue
+			}
+			collected[ir.idx] = ir.result
+			completed++
+			fmt.Fprintf(os.Stderr, "Finished %s\n", specs[ir.idx].String())
+			if ir.logs != "" {
+				fmt.Fprint(os.Stderr, ir.logs)
+			}
+			if progress != nil {
+				progress(completed, total, specs[ir.idx], &ir.result)
+			}
+		}
+	}
+	return collected, nil
 }
 
-func (p *Publisher) publishOne(spec PackageSpec, depth int) PublishResult {
+type indexedResult struct {
+	idx    int
+	result PublishResult
+	logs   string
+}
+
+type startedNotification struct {
+	idx int
+}
+
+func interleaveByPackage(specs []PackageSpec) []int {
+	if len(specs) == 0 {
+		return nil
+	}
+
+	pkgToIndices := make(map[string][]int)
+	var pkgOrder []string
+
+	for i, spec := range specs {
+		key := spec.Source + "/" + spec.Publisher + "/" + spec.Name
+		if _, seen := pkgToIndices[key]; !seen {
+			pkgOrder = append(pkgOrder, key)
+		}
+		pkgToIndices[key] = append(pkgToIndices[key], i)
+	}
+
+	result := make([]int, 0, len(specs))
+	round := 0
+	for len(result) < len(specs) {
+		for _, pkg := range pkgOrder {
+			indices := pkgToIndices[pkg]
+			if round < len(indices) {
+				result = append(result, indices[round])
+			}
+		}
+		round++
+	}
+
+	return result
+}
+
+func (p *Publisher) publishOneWithAPI(spec PackageSpec, depth int, api *APIClient) PublishResult {
 	key := spec.String()
 
-	if p.publishedThisSession[key] {
+	p.mu.Lock()
+	if p.publishedThisSession[key] || p.inFlight[key] {
+		p.mu.Unlock()
 		return PublishResult{
 			Source:      spec.Source,
 			Publisher:   spec.Publisher,
@@ -113,6 +225,14 @@ func (p *Publisher) publishOne(spec PackageSpec, depth int) PublishResult {
 			RegistryURL: spec.RegistryURL(),
 		}
 	}
+	p.inFlight[key] = true
+	p.mu.Unlock()
+
+	defer func() {
+		p.mu.Lock()
+		delete(p.inFlight, key)
+		p.mu.Unlock()
+	}()
 
 	if depth > p.config.MaxDependencyDepth {
 		return PublishResult{
@@ -127,7 +247,9 @@ func (p *Publisher) publishOne(spec PackageSpec, depth int) PublishResult {
 
 	alreadyPublished, err := p.publishedVersionsCache.IsPublished(spec)
 	if err == nil && alreadyPublished {
+		p.mu.Lock()
 		p.publishedThisSession[key] = true
+		p.mu.Unlock()
 		return PublishResult{
 			Source:      spec.Source,
 			Publisher:   spec.Publisher,
@@ -204,10 +326,14 @@ func (p *Publisher) publishOne(spec PackageSpec, depth int) PublishResult {
 			Version:   baseProv.Version,
 		}
 		depKey := depSpec.String()
-		exists, _ := p.api.CheckVersionExists(depSpec.Source, depSpec.Publisher, depSpec.Name, depSpec.Version)
+		exists, _ := api.CheckVersionExists(depSpec.Source, depSpec.Publisher, depSpec.Name, depSpec.Version)
 
-		if !exists && !p.publishedThisSession[depKey] {
-			depResult := p.publishOne(depSpec, depth+1)
+		p.mu.Lock()
+		depPublishedThisSession := p.publishedThisSession[depKey]
+		p.mu.Unlock()
+
+		if !exists && !depPublishedThisSession {
+			depResult := p.publishOneWithAPI(depSpec, depth+1, api)
 			if depResult.Status == "failed" {
 				result.Status = "failed"
 				result.Reason = fmt.Sprintf("dependency_failed: %s: %s", depKey, depResult.Reason)
@@ -242,18 +368,22 @@ func (p *Publisher) publishOne(spec PackageSpec, depth int) PublishResult {
 		result.Status = "dry_run"
 		result.ConsoleURL = p.buildConsoleURL(spec)
 		result.RegistryURL = spec.RegistryURL()
+		p.mu.Lock()
 		p.publishedThisSession[key] = true
+		p.mu.Unlock()
 		return result
 	}
 
-	err = p.uploadWithRetry(spec, schemaBytes, []byte(docsContent), installConfig, publishedAt)
+	err = p.uploadWithRetry(api, spec, schemaBytes, []byte(docsContent), installConfig, publishedAt)
 
 	if errors.Is(err, ErrAlreadyPublished) {
 		result.Status = "skipped"
 		result.Reason = "already_published"
 		result.ConsoleURL = p.buildConsoleURL(spec)
 		result.RegistryURL = spec.RegistryURL()
+		p.mu.Lock()
 		p.publishedThisSession[key] = true
+		p.mu.Unlock()
 		return result
 	}
 
@@ -266,7 +396,9 @@ func (p *Publisher) publishOne(spec PackageSpec, depth int) PublishResult {
 	result.Status = "published"
 	result.ConsoleURL = p.buildConsoleURL(spec)
 	result.RegistryURL = spec.RegistryURL()
+	p.mu.Lock()
 	p.publishedThisSession[key] = true
+	p.mu.Unlock()
 
 	return result
 }
@@ -316,7 +448,7 @@ func (p *Publisher) fetchDocs(spec PackageSpec, pkgYAML *RegistryPackageYAML, co
 	return "", docsURL, fmt.Errorf("docs not found at %s or in registry repo", docsURL)
 }
 
-func (p *Publisher) uploadWithRetry(spec PackageSpec, schema, docs, installConfig []byte, publishedAt *int64) error {
+func (p *Publisher) uploadWithRetry(api *APIClient, spec PackageSpec, schema, docs, installConfig []byte, publishedAt *int64) error {
 	var lastErr error
 
 	for attempt := 0; attempt < p.config.MaxRetries; attempt++ {
@@ -324,7 +456,7 @@ func (p *Publisher) uploadWithRetry(spec PackageSpec, schema, docs, installConfi
 			time.Sleep(time.Duration(attempt) * time.Second)
 		}
 
-		err := p.upload(spec, schema, docs, installConfig, publishedAt)
+		err := p.upload(api, spec, schema, docs, installConfig, publishedAt)
 		if err == nil {
 			return nil
 		}
@@ -339,34 +471,33 @@ func (p *Publisher) uploadWithRetry(spec PackageSpec, schema, docs, installConfi
 	return lastErr
 }
 
-func (p *Publisher) upload(spec PackageSpec, schema, docs, installConfig []byte, publishedAt *int64) error {
-	startResp, err := p.api.StartPublish(spec.Source, spec.Publisher, spec.Name, spec.Version, publishedAt)
+func (p *Publisher) upload(api *APIClient, spec PackageSpec, schema, docs, installConfig []byte, publishedAt *int64) error {
+	startResp, err := api.StartPublish(spec.Source, spec.Publisher, spec.Name, spec.Version, publishedAt)
 	if err != nil {
 		return err
 	}
 
-	if err := p.api.UploadArtifactNamed(startResp.UploadURLs.Schema, schema, "schema"); err != nil {
+	if err := api.UploadArtifactNamed(startResp.UploadURLs.Schema, schema, "schema"); err != nil {
 		return fmt.Errorf("schema upload: %w", err)
 	}
 
-	if err := p.api.UploadArtifactNamed(startResp.UploadURLs.Index, docs, "docs"); err != nil {
+	if err := api.UploadArtifactNamed(startResp.UploadURLs.Index, docs, "docs"); err != nil {
 		return fmt.Errorf("docs upload: %w", err)
 	}
 
 	if installConfig != nil && startResp.UploadURLs.InstallationConfiguration != "" {
-		if err := p.api.UploadArtifactNamed(startResp.UploadURLs.InstallationConfiguration, installConfig, "install-config"); err != nil {
+		if err := api.UploadArtifactNamed(startResp.UploadURLs.InstallationConfiguration, installConfig, "install-config"); err != nil {
 			return fmt.Errorf("install config upload: %w", err)
 		}
 	}
 
-	if err := p.api.CompletePublish(spec.Source, spec.Publisher, spec.Name, spec.Version, startResp.OperationID); err != nil {
+	if err := api.CompletePublish(spec.Source, spec.Publisher, spec.Name, spec.Version, startResp.OperationID); err != nil {
 		return err
 	}
 
 	return nil
 }
 
-// SaveArtifacts saves dug artifacts to a directory (for --keep-artifacts).
 func (p *Publisher) SaveArtifacts(spec PackageSpec, schema, docs []byte, meta *HugoPackageYAML) error {
 	if p.config.TempDir == "" {
 		return nil

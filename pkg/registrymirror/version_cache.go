@@ -2,21 +2,20 @@ package registrymirror
 
 import (
 	"fmt"
+	"sync"
 )
 
-// PublishedVersionsCache checks if package versions are already published.
 type PublishedVersionsCache interface {
 	IsPublished(spec PackageSpec) (bool, error)
 }
 
-// APIPublishedVersionsCache implements PublishedVersionsCache using the registry API.
-// It lazily fetches and caches all versions for a package on first access.
+// APIPublishedVersionsCache lazily fetches and caches all versions for a package on first access.
 type APIPublishedVersionsCache struct {
 	api   *APIClient
+	mu    sync.RWMutex
 	cache map[string]map[string]bool // "source/publisher/name" -> version -> true
 }
 
-// NewAPIPublishedVersionsCache creates a cache backed by the registry API.
 func NewAPIPublishedVersionsCache(api *APIClient) *APIPublishedVersionsCache {
 	return &APIPublishedVersionsCache{
 		api:   api,
@@ -28,29 +27,36 @@ func (c *APIPublishedVersionsCache) packageKey(spec PackageSpec) string {
 	return fmt.Sprintf("%s/%s/%s", spec.Source, spec.Publisher, spec.Name)
 }
 
-// IsPublished checks if a version is already published.
-// On first call for a package, fetches all versions and caches them.
 func (c *APIPublishedVersionsCache) IsPublished(spec PackageSpec) (bool, error) {
 	key := c.packageKey(spec)
 
-	if _, ok := c.cache[key]; !ok {
-		versions, err := c.api.ListPublishedVersions(spec.Source, spec.Publisher, spec.Name)
+	c.mu.RLock()
+	versions, cached := c.cache[key]
+	c.mu.RUnlock()
+
+	if !cached {
+		fetchedVersions, err := c.api.ListPublishedVersions(spec.Source, spec.Publisher, spec.Name)
 		if err != nil {
 			return false, err
 		}
 
-		c.cache[key] = make(map[string]bool)
-		for _, v := range versions {
-			c.cache[key][normalizeVersion(v)] = true
+		versions = make(map[string]bool)
+		for _, v := range fetchedVersions {
+			versions[normalizeVersion(v)] = true
 		}
+
+		c.mu.Lock()
+		c.cache[key] = versions
+		c.mu.Unlock()
 	}
 
 	normalized := normalizeVersion(spec.Version)
-	return c.cache[key][normalized], nil
+	return versions[normalized], nil
 }
 
-// CacheStats returns the number of packages and total versions cached.
 func (c *APIPublishedVersionsCache) CacheStats() (packages int, versions int) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
 	packages = len(c.cache)
 	for _, v := range c.cache {
 		versions += len(v)
@@ -58,8 +64,9 @@ func (c *APIPublishedVersionsCache) CacheStats() (packages int, versions int) {
 	return
 }
 
-// VersionsForPackage returns the cached versions for a package (for debugging).
 func (c *APIPublishedVersionsCache) VersionsForPackage(source, publisher, name string) []string {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
 	key := fmt.Sprintf("%s/%s/%s", source, publisher, name)
 	var versions []string
 	for v := range c.cache[key] {
@@ -68,7 +75,6 @@ func (c *APIPublishedVersionsCache) VersionsForPackage(source, publisher, name s
 	return versions
 }
 
-// noopPublishedVersionsCache always returns false (nothing is published).
 type noopPublishedVersionsCache struct{}
 
 func (noopPublishedVersionsCache) IsPublished(PackageSpec) (bool, error) {

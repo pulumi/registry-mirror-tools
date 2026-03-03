@@ -111,7 +111,7 @@ func TestScopeBuilderBuildWithVersionRange(t *testing.T) {
 	}
 }
 
-func TestScopeBuilderBuildLatestPerMajor(t *testing.T) {
+func TestScopeBuilderBuildMinorCount(t *testing.T) {
 	repo := setupScopeTestRepo()
 	arch := NewGitArchaeologistWithRepo(repo)
 
@@ -121,8 +121,8 @@ func TestScopeBuilderBuildLatestPerMajor(t *testing.T) {
 	}
 
 	specs, err := builder.Build(ScopeOptions{
-		Packages:       []string{"aws"},
-		LatestPerMajor: true,
+		Packages:   []string{"aws"},
+		MinorCount: 1,
 	})
 	if err != nil {
 		t.Fatalf("Build() error = %v", err)
@@ -133,7 +133,7 @@ func TestScopeBuilderBuildLatestPerMajor(t *testing.T) {
 	}
 }
 
-func TestScopeBuilderBuildLatestPerMajorWithLimit(t *testing.T) {
+func TestScopeBuilderBuildMinorCountWithMajorLimit(t *testing.T) {
 	repo := setupScopeTestRepo()
 	arch := NewGitArchaeologistWithRepo(repo)
 
@@ -143,9 +143,9 @@ func TestScopeBuilderBuildLatestPerMajorWithLimit(t *testing.T) {
 	}
 
 	specs, err := builder.Build(ScopeOptions{
-		Packages:       []string{"aws"},
-		LatestPerMajor: true,
-		MajorCount:     2,
+		Packages:   []string{"aws"},
+		MinorCount: 1,
+		MajorCount: 2,
 	})
 	if err != nil {
 		t.Fatalf("Build() error = %v", err)
@@ -160,6 +160,34 @@ func TestScopeBuilderBuildLatestPerMajorWithLimit(t *testing.T) {
 	}
 	if specs[1].Version != "5.0.0" {
 		t.Errorf("Second spec version = %q, want %q", specs[1].Version, "5.0.0")
+	}
+}
+
+func TestScopeBuilderBuildMajorCountOnly(t *testing.T) {
+	repo := setupScopeTestRepo()
+	arch := NewGitArchaeologistWithRepo(repo)
+
+	builder, err := NewScopeBuilder(ScopeConfig{Arch: arch, PublisherMapping: testPublishers})
+	if err != nil {
+		t.Fatalf("NewScopeBuilder() error = %v", err)
+	}
+
+	specs, err := builder.Build(ScopeOptions{
+		Packages:   []string{"aws"},
+		MajorCount: 2,
+	})
+	if err != nil {
+		t.Fatalf("Build() error = %v", err)
+	}
+
+	if len(specs) != 2 {
+		t.Errorf("Build() returned %d specs, want 2 (all versions from 2 majors)", len(specs))
+	}
+
+	for _, spec := range specs {
+		if spec.Version != "6.0.0" && spec.Version != "5.0.0" {
+			t.Errorf("Got version %q, expected 6.0.0 or 5.0.0", spec.Version)
+		}
 	}
 }
 
@@ -270,7 +298,7 @@ func TestScopeBuilderInvalidVersionRange(t *testing.T) {
 		t.Fatalf("NewScopeBuilder() error = %v", err)
 	}
 
-	specs, err := builder.Build(ScopeOptions{
+	specs, _ := builder.Build(ScopeOptions{
 		Packages:     []string{"aws"},
 		VersionRange: "invalid-range",
 	})

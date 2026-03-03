@@ -7,29 +7,25 @@ import (
 	"github.com/Masterminds/semver/v3"
 )
 
-// ScopeConfig configures the scope builder.
 type ScopeConfig struct {
 	RegistryRepo     string
 	Arch             *GitArchaeologist
 	PublisherMapping PublisherMapping
 }
 
-// ScopeOptions configures how to build the package scope.
 type ScopeOptions struct {
-	Packages       []string // package names, or empty for all
-	VersionRange   string   // semver constraint (optional)
-	LatestPerMajor bool
-	MajorCount     int // 0 = all majors
+	Packages     []string // package names, or empty for all
+	VersionRange string   // semver constraint (optional)
+	MinorCount   int      // 0 = all versions, N = latest N minors per major
+	MajorCount   int      // 0 = all majors (only applies when MinorCount > 0)
 }
 
-// ScopeBuilder builds lists of package specs from the registry repo.
 type ScopeBuilder struct {
 	arch       *GitArchaeologist
 	config     ScopeConfig
 	publishers PublisherMapping
 }
 
-// NewScopeBuilder creates a new scope builder.
 func NewScopeBuilder(cfg ScopeConfig) (*ScopeBuilder, error) {
 	if cfg.PublisherMapping == nil {
 		panic("PublisherMapping is required")
@@ -51,7 +47,6 @@ func NewScopeBuilder(cfg ScopeConfig) (*ScopeBuilder, error) {
 	}, nil
 }
 
-// Close releases resources held by the scope builder.
 func (s *ScopeBuilder) Close() error {
 	if s.arch != nil {
 		return s.arch.Close()
@@ -59,17 +54,13 @@ func (s *ScopeBuilder) Close() error {
 	return nil
 }
 
-// ScopeProgressFunc is called for each package during enumeration.
-// Called twice per package: before (specs=nil) and after (specs set).
+// ScopeProgressFunc is called twice per package: before (specs=nil) and after (specs set).
 type ScopeProgressFunc func(current, total int, pkgName string, specs []PackageSpec)
 
-// Build enumerates package versions from the registry repo history.
 func (s *ScopeBuilder) Build(opts ScopeOptions) ([]PackageSpec, error) {
 	return s.BuildWithProgress(opts, nil)
 }
 
-// BuildWithProgress enumerates versions and calls progress for each package.
-// Processes packages in parallel for better performance.
 func (s *ScopeBuilder) BuildWithProgress(opts ScopeOptions, progress ScopeProgressFunc) ([]PackageSpec, error) {
 	packages := opts.Packages
 	if len(packages) == 0 {
@@ -151,8 +142,8 @@ func (s *ScopeBuilder) buildForPackage(pkgName string, opts ScopeOptions) ([]Pac
 		}
 	}
 
-	if opts.LatestPerMajor {
-		versions = LatestPerMajor(versions, opts.MajorCount)
+	if opts.MinorCount > 0 || opts.MajorCount > 0 {
+		versions = FilterVersions(versions, opts.MajorCount, opts.MinorCount)
 	} else {
 		SortVersions(versions)
 	}
@@ -173,4 +164,3 @@ func (s *ScopeBuilder) buildForPackage(pkgName string, opts ScopeOptions) ([]Pac
 func versionToString(v *semver.Version) string {
 	return v.String()
 }
-

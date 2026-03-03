@@ -56,9 +56,10 @@ func TestAPIPublishedVersionsCachePagination(t *testing.T) {
 		callCount++
 		token := req.URL.Query().Get("continuationToken")
 		var body []byte
-		if token == "" {
+		switch token {
+		case "":
 			body = []byte(`{"packages": [{"version": "3.0.0"}], "continuationToken": "page2"}`)
-		} else if token == "page2" {
+		case "page2":
 			body = []byte(`{"packages": [{"version": "2.0.0"}], "continuationToken": null}`)
 		}
 		return &http.Response{

@@ -11,7 +11,6 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// Digger performs git archaeology and artifact fetching.
 type Digger struct {
 	arch       *GitArchaeologist
 	fetcher    *Fetcher
@@ -21,7 +20,6 @@ type Digger struct {
 	manifest   *Manifest
 }
 
-// DigConfig configures the dig operation.
 type DigConfig struct {
 	RegistryRepo     string
 	OutputDir        string
@@ -33,7 +31,6 @@ type DigConfig struct {
 	Fetcher *Fetcher
 }
 
-// NewDigger creates a new digger.
 func NewDigger(cfg DigConfig) *Digger {
 	if cfg.PublisherMapping == nil {
 		panic("PublisherMapping is required")
@@ -62,7 +59,6 @@ func NewDigger(cfg DigConfig) *Digger {
 	}
 }
 
-// DigResult contains the result of digging a single package.
 type DigResult struct {
 	Spec    PackageSpec
 	Meta    *HugoPackageYAML
@@ -71,15 +67,13 @@ type DigResult struct {
 	Tried   []string
 }
 
-// DigProgressFunc is called for each package during dig.
+// DigProgressFunc is called twice per package: before (result=nil) and after (result set).
 type DigProgressFunc func(current, total int, spec PackageSpec, result *DigResult)
 
-// Dig processes a list of package specs and writes artifacts to the output directory.
 func (d *Digger) Dig(specs []PackageSpec) error {
 	return d.DigWithProgress(specs, nil)
 }
 
-// DigWithProgress processes specs and calls progress for each.
 func (d *Digger) DigWithProgress(specs []PackageSpec, progress DigProgressFunc) error {
 	if err := os.MkdirAll(d.outputDir, 0755); err != nil {
 		return fmt.Errorf("failed to create output directory: %w", err)

@@ -10,18 +10,30 @@ import (
 	"time"
 )
 
-func logAPI(format string, args ...interface{}) {
-	fmt.Fprintf(os.Stderr, ColorGray+"[api] "+format+ColorReset+"\n", args...)
-}
-
-// APIClient interacts with the Pulumi registry API.
 type APIClient struct {
 	baseURL    string
 	token      string
 	httpClient HTTPClient
+	logWriter  io.Writer
 }
 
-// NewAPIClient creates a new API client.
+func (c *APIClient) logAPI(format string, args ...interface{}) {
+	w := c.logWriter
+	if w == nil {
+		w = os.Stderr
+	}
+	fmt.Fprintf(w, ColorGray+"[api] "+format+ColorReset+"\n", args...)
+}
+
+func (c *APIClient) WithLogWriter(w io.Writer) *APIClient {
+	return &APIClient{
+		baseURL:    c.baseURL,
+		token:      c.token,
+		httpClient: c.httpClient,
+		logWriter:  w,
+	}
+}
+
 func NewAPIClient(baseURL, token string) *APIClient {
 	if baseURL == "" {
 		baseURL = "https://api.pulumi.com"
@@ -35,7 +47,6 @@ func NewAPIClient(baseURL, token string) *APIClient {
 	}
 }
 
-// NewAPIClientWithHTTPClient creates an API client with a custom HTTP client.
 func NewAPIClientWithHTTPClient(baseURL, token string, client HTTPClient) *APIClient {
 	if baseURL == "" {
 		baseURL = "https://api.pulumi.com"
@@ -47,7 +58,6 @@ func NewAPIClientWithHTTPClient(baseURL, token string, client HTTPClient) *APICl
 	}
 }
 
-// CheckVersionExists checks if a package version already exists.
 func (c *APIClient) CheckVersionExists(source, publisher, name, version string) (bool, error) {
 	url := fmt.Sprintf("%s/api/registry/packages/%s/%s/%s/versions/%s",
 		c.baseURL, source, publisher, name, version)
@@ -76,26 +86,22 @@ func (c *APIClient) CheckVersionExists(source, publisher, name, version string) 
 	return false, fmt.Errorf("unexpected status: %d", resp.StatusCode)
 }
 
-// StartPublishRequest is the request body for starting a publish operation.
 type StartPublishRequest struct {
 	Version     string `json:"version"`
 	PublishedAt *int64 `json:"publishedAt,omitempty"`
 }
 
-// StartPublishResponse contains the response from starting a publish operation.
 type StartPublishResponse struct {
 	OperationID string     `json:"operationId"`
 	UploadURLs  UploadURLs `json:"uploadURLs"`
 }
 
-// UploadURLs contains presigned URLs for uploading artifacts.
 type UploadURLs struct {
 	Schema                    string `json:"schema"`
 	Index                     string `json:"index"`
 	InstallationConfiguration string `json:"installationConfiguration"`
 }
 
-// StartPublish initiates a publish operation.
 func (c *APIClient) StartPublish(source, publisher, name, version string, publishedAt *int64) (*StartPublishResponse, error) {
 	url := fmt.Sprintf("%s/api/registry/packages/%s/%s/%s/versions",
 		c.baseURL, source, publisher, name)
@@ -114,17 +120,17 @@ func (c *APIClient) StartPublish(source, publisher, name, version string, publis
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "token "+c.token)
 
-	logAPI("POST %s/%s/%s/versions (version=%s)", source, publisher, name, version)
+	c.logAPI("POST %s/%s/%s/versions (version=%s)", source, publisher, name, version)
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		logAPI("-> error: %v", err)
+		c.logAPI("-> error: %v", err)
 		return nil, err
 	}
 	defer resp.Body.Close()
 
 	respBody, _ := io.ReadAll(resp.Body)
-	logAPI("-> %d", resp.StatusCode)
+	c.logAPI("-> %d", resp.StatusCode)
 
 	if resp.StatusCode == http.StatusConflict {
 		return nil, ErrAlreadyPublished
@@ -142,15 +148,13 @@ func (c *APIClient) StartPublish(source, publisher, name, version string, publis
 	return &result, nil
 }
 
-// UploadArtifact uploads an artifact to a presigned URL.
 func (c *APIClient) UploadArtifact(presignedURL string, data []byte) error {
 	return c.UploadArtifactNamed(presignedURL, data, "artifact")
 }
 
-// UploadArtifactNamed uploads an artifact with a name for logging.
 func (c *APIClient) UploadArtifactNamed(presignedURL string, data []byte, name string) error {
 	sizeKB := float64(len(data)) / 1024
-	logAPI("PUT %s (%.1f kB)", name, sizeKB)
+	c.logAPI("PUT %s (%.1f kB)", name, sizeKB)
 
 	req, err := http.NewRequest("PUT", presignedURL, bytes.NewReader(data))
 	if err != nil {
@@ -161,12 +165,12 @@ func (c *APIClient) UploadArtifactNamed(presignedURL string, data []byte, name s
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		logAPI("-> error: %v", err)
+		c.logAPI("-> error: %v", err)
 		return err
 	}
 	defer resp.Body.Close()
 
-	logAPI("-> %d", resp.StatusCode)
+	c.logAPI("-> %d", resp.StatusCode)
 
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(resp.Body)
@@ -176,7 +180,6 @@ func (c *APIClient) UploadArtifactNamed(presignedURL string, data []byte, name s
 	return nil
 }
 
-// CompletePublish finalizes a publish operation.
 func (c *APIClient) CompletePublish(source, publisher, name, version, operationID string) error {
 	url := fmt.Sprintf("%s/api/registry/packages/%s/%s/%s/versions/%s/complete",
 		c.baseURL, source, publisher, name, version)
@@ -191,16 +194,16 @@ func (c *APIClient) CompletePublish(source, publisher, name, version, operationI
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "token "+c.token)
 
-	logAPI("POST %s/%s/%s/versions/%s/complete", source, publisher, name, version)
+	c.logAPI("POST %s/%s/%s/versions/%s/complete", source, publisher, name, version)
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		logAPI("-> error: %v", err)
+		c.logAPI("-> error: %v", err)
 		return err
 	}
 	defer resp.Body.Close()
 
-	logAPI("-> %d", resp.StatusCode)
+	c.logAPI("-> %d", resp.StatusCode)
 
 	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusCreated && resp.StatusCode != http.StatusNoContent {
 		body, _ := io.ReadAll(resp.Body)
@@ -210,15 +213,13 @@ func (c *APIClient) CompletePublish(source, publisher, name, version, operationI
 	return nil
 }
 
-// ErrAlreadyPublished indicates the version is already published.
 var ErrAlreadyPublished = fmt.Errorf("version already published")
 
-// ListPublishedVersions fetches all published versions for a package, handling pagination.
 func (c *APIClient) ListPublishedVersions(source, publisher, name string) ([]string, error) {
 	var versions []string
 	var continuationToken string
 
-	logAPI("GET %s/%s/%s/versions", source, publisher, name)
+	c.logAPI("GET %s/%s/%s/versions", source, publisher, name)
 
 	for {
 		url := fmt.Sprintf("%s/api/registry/packages/%s/%s/%s/versions",
@@ -237,14 +238,14 @@ func (c *APIClient) ListPublishedVersions(source, publisher, name string) ([]str
 
 		resp, err := c.httpClient.Do(req)
 		if err != nil {
-			logAPI("-> error: %v", err)
+			c.logAPI("-> error: %v", err)
 			return nil, err
 		}
 
 		body, _ := io.ReadAll(resp.Body)
 		resp.Body.Close()
 
-		logAPI("-> %d", resp.StatusCode)
+		c.logAPI("-> %d", resp.StatusCode)
 
 		if resp.StatusCode == http.StatusNotFound {
 			return versions, nil

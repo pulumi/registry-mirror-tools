@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"strings"
+	"syscall"
 
 	"github.com/pulumi/registry-mirror-tools/pkg/registrymirror"
 	"github.com/spf13/cobra"
@@ -14,6 +16,16 @@ import (
 )
 
 var colors = registrymirror.NewColorWriter(os.Stderr.Fd())
+
+func init() {
+	c := make(chan os.Signal, 1)
+	signal.Notify(c, os.Interrupt, syscall.SIGTERM)
+	go func() {
+		<-c
+		fmt.Fprintln(os.Stderr, "\nInterrupted. You can safely re-run this command to continue where you left off.")
+		os.Exit(130)
+	}()
+}
 
 func main() {
 	var (
@@ -24,6 +36,7 @@ func main() {
 		noResolveDeps      bool
 		maxDependencyDepth int
 		maxRetries         int
+		concurrency        int
 		dryRun             bool
 		keepArtifacts      bool
 		attended           bool
@@ -164,6 +177,7 @@ Output: JSON lines to stdout (one per package)`,
 				NoResolveDeps:          noResolveDeps,
 				MaxDependencyDepth:     maxDependencyDepth,
 				MaxRetries:             maxRetries,
+				Concurrency:            concurrency,
 				DryRun:                 dryRun,
 				KeepArtifacts:          keepArtifacts,
 				TempDir:                tempDir,
@@ -175,8 +189,9 @@ Output: JSON lines to stdout (one per package)`,
 
 			progress := func(current, total int, spec registrymirror.PackageSpec, result *registrymirror.PublishResult) {
 				if result == nil {
-					fmt.Fprintf(os.Stderr, "%s Processing %s...\n", colors.Colored(registrymirror.ColorCyan, fmt.Sprintf("[%d/%d]", current, total)), spec.String())
+					fmt.Fprintf(os.Stderr, "%s Starting %s...\n\n", colors.Colored(registrymirror.ColorCyan, fmt.Sprintf("[%d/%d]", current, total)), spec.String())
 				} else {
+					fmt.Fprintf(os.Stderr, "Done: %s\n", spec.String())
 					jsonBytes, _ := json.Marshal(result)
 					fmt.Println(colors.Colored(registrymirror.ColorGray, "[output] "+string(jsonBytes)))
 
@@ -232,6 +247,7 @@ Output: JSON lines to stdout (one per package)`,
 	cmd.Flags().BoolVar(&noResolveDeps, "no-resolve-deps", false, "Fail instead of auto-resolving dependencies")
 	cmd.Flags().IntVar(&maxDependencyDepth, "max-dependency-depth", 5, "Max recursion depth for dependencies")
 	cmd.Flags().IntVar(&maxRetries, "max-retries", 3, "Retries per package for transient errors")
+	cmd.Flags().IntVar(&concurrency, "concurrency", 4, "Number of parallel workers for publishing")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "Show what would be published without publishing")
 	cmd.Flags().BoolVar(&keepArtifacts, "keep-artifacts", false, "Keep dug artifacts in temp dir (for debugging)")
 	cmd.Flags().BoolVar(&attended, "attended", false, "Interactive mode: confirm each version ([Y]es, [p]ackage, [a]ll, [n]o)")

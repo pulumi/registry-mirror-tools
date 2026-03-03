@@ -9,9 +9,9 @@ import (
 	"time"
 )
 
-// PackageSpec identifies a package version to process.
-// Registry URL format: registry://packages/source/publisher/name@version
-// Short format: source/publisher/name@version
+// PackageSpec supports two formats:
+//   - registry://packages/source/publisher/name@version
+//   - source/publisher/name@version
 type PackageSpec struct {
 	Source    string `json:"source"`    // "pulumi" or "opentofu"
 	Publisher string `json:"publisher"` // e.g., "pulumi", "pulumiverse"
@@ -19,10 +19,6 @@ type PackageSpec struct {
 	Version   string `json:"version"`
 }
 
-// ParsePackageSpec parses a registry URL or short format into a PackageSpec.
-// Accepts:
-//   - registry://packages/source/publisher/name@version
-//   - source/publisher/name@version
 func ParsePackageSpec(s string) (PackageSpec, error) {
 	s = strings.TrimSpace(s)
 
@@ -65,17 +61,14 @@ func ParsePackageSpec(s string) (PackageSpec, error) {
 	}, nil
 }
 
-// String returns the short format: source/publisher/name@version
 func (p PackageSpec) String() string {
 	return fmt.Sprintf("%s/%s/%s@%s", p.Source, p.Publisher, p.Name, p.Version)
 }
 
-// RegistryURL returns the full registry URL format.
 func (p PackageSpec) RegistryURL() string {
 	return fmt.Sprintf("registry://packages/%s/%s/%s@%s", p.Source, p.Publisher, p.Name, p.Version)
 }
 
-// BaseProvider describes a dependency for parameterized providers.
 type BaseProvider struct {
 	Source    string `json:"source"`
 	Publisher string `json:"publisher"`
@@ -83,8 +76,6 @@ type BaseProvider struct {
 	Version   string `json:"version"`
 }
 
-// HugoPackageYAML is the Hugo-compatible YAML metadata output.
-// This matches the format in themes/default/data/registry/packages/*.yaml
 type HugoPackageYAML struct {
 	Name          string `yaml:"name"`
 	Version       string `yaml:"version"`
@@ -102,7 +93,6 @@ type HugoPackageYAML struct {
 	UpdatedOn     int64  `yaml:"updated_on"`     // Unix timestamp
 }
 
-// ManifestEntry describes a single package in the manifest.
 type ManifestEntry struct {
 	Source    string   `json:"source"`
 	Publisher string   `json:"publisher"`
@@ -114,13 +104,11 @@ type ManifestEntry struct {
 	Tried     []string `json:"tried,omitempty"`
 }
 
-// Manifest is the top-level output from registry-mirror-dig.
 type Manifest struct {
 	FetchedAt time.Time       `json:"fetched_at"`
 	Packages  []ManifestEntry `json:"packages"`
 }
 
-// PublishResult is the output for each package from registry-mirror-publish.
 type PublishResult struct {
 	Source       string   `json:"source"`
 	Publisher    string   `json:"publisher"`
@@ -135,7 +123,6 @@ type PublishResult struct {
 	Tried        []string `json:"tried,omitempty"`
 }
 
-// RegistryPackageYAML represents the structure of a package YAML file in the registry repo.
 type RegistryPackageYAML struct {
 	Name           string `yaml:"name"`
 	Version        string `yaml:"version"`
@@ -153,10 +140,8 @@ type RegistryPackageYAML struct {
 	UpdatedOn      int64  `yaml:"updated_on"`
 }
 
-// PublisherMapping maps display names to API names.
 type PublisherMapping map[string]string
 
-// Resolve converts a display name to API name.
 func (m PublisherMapping) Resolve(displayName string) string {
 	if m != nil {
 		if api, ok := m[displayName]; ok {
@@ -166,8 +151,6 @@ func (m PublisherMapping) Resolve(displayName string) string {
 	return displayName
 }
 
-// LoadPublisherMapping loads publisher name mappings from the registry repo.
-// Path: tools/resourcedocsgen/pkg/publishers/publisher-names.json
 func LoadPublisherMapping(registryRepo string) (PublisherMapping, error) {
 	path := filepath.Join(registryRepo, "tools", "resourcedocsgen", "pkg", "publishers", "publisher-names.json")
 	data, err := os.ReadFile(path)
@@ -183,7 +166,6 @@ func LoadPublisherMapping(registryRepo string) (PublisherMapping, error) {
 	return mapping, nil
 }
 
-// FeaturedPackages is the list of featured packages (matches resourcedocsgen).
 var FeaturedPackages = map[string]bool{
 	"aws":          true,
 	"azure-native": true,
@@ -191,7 +173,7 @@ var FeaturedPackages = map[string]bool{
 	"kubernetes":   true,
 }
 
-// PackageStatusFromVersion returns "public_preview" for v0.x versions, "ga" otherwise.
+// v0.x versions are considered public preview, everything else is GA.
 func PackageStatusFromVersion(version string) string {
 	v := normalizeVersion(version)
 	if len(v) > 0 && v[0] == '0' {

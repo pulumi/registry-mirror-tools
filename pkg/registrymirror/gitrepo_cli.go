@@ -7,12 +7,10 @@ import (
 	"strings"
 )
 
-// CLIGitRepo implements GitRepo using the git CLI.
 type CLIGitRepo struct {
 	path string
 }
 
-// OpenCLIGitRepo opens a repository using the git CLI.
 func OpenCLIGitRepo(path string) (*CLIGitRepo, error) {
 	cmd := exec.Command("git", "-C", path, "rev-parse", "--git-dir")
 	if err := cmd.Run(); err != nil {

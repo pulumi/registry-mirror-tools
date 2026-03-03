@@ -13,12 +13,12 @@ import (
 var stderrColors = registrymirror.NewColorWriter(os.Stderr.Fd())
 
 var (
-	registryRepo   string
-	packages       string
-	versionRange   string
-	latestPerMajor bool
-	majorCount     int
-	outputFormat   string
+	registryRepo string
+	packages     string
+	versionRange string
+	minorCount   int
+	majorCount   int
+	outputFormat string
 )
 
 func main() {
@@ -28,28 +28,19 @@ func main() {
 		Long: `Enumerate package versions from the registry repo history.
 
 Examples:
-  # All versions of aws and random
   registry-mirror-scope --packages aws,random
-
-  # Latest of each major for aws
-  registry-mirror-scope --packages aws --latest-per-major
-
-  # Latest 3 majors for aws
-  registry-mirror-scope --packages aws --latest-per-major --major-count 3
-
-  # Versions >= 4.0.0
+  registry-mirror-scope --packages aws --minor-count 1
+  registry-mirror-scope --packages aws --minor-count 1 --major-count 3
   registry-mirror-scope --packages aws --versions ">=4.0.0"
-
-  # Combine: latest of each major >= 4.0.0
-  registry-mirror-scope --packages aws --versions ">=4.0.0" --latest-per-major`,
+  registry-mirror-scope --packages aws --versions ">=4.0.0" --minor-count 1`,
 		RunE: run,
 	}
 
 	rootCmd.Flags().StringVar(&registryRepo, "registry-repo", os.Getenv("REGISTRY_REPO"), "Path to local registry clone (required)")
 	rootCmd.Flags().StringVar(&packages, "packages", "", "Comma-separated package names (or empty for all)")
 	rootCmd.Flags().StringVar(&versionRange, "versions", "", "Semver range filter (e.g., \">=4.0.0\", \"6.x\", \"^5.0.0\")")
-	rootCmd.Flags().BoolVar(&latestPerMajor, "latest-per-major", false, "Select only latest version per major")
-	rootCmd.Flags().IntVar(&majorCount, "major-count", 0, "Limit to N most recent major versions (requires --latest-per-major)")
+	rootCmd.Flags().IntVar(&minorCount, "minor-count", 0, "Keep N latest minors per major (0 = all versions)")
+	rootCmd.Flags().IntVar(&majorCount, "major-count", 0, "Limit to N most recent majors (requires --minor-count)")
 	rootCmd.Flags().StringVar(&outputFormat, "format", "lines", "Output format: 'lines' or 'json'")
 
 	rootCmd.SilenceUsage = true
@@ -61,10 +52,6 @@ Examples:
 func run(cmd *cobra.Command, args []string) error {
 	if registryRepo == "" {
 		return fmt.Errorf("--registry-repo or REGISTRY_REPO is required")
-	}
-
-	if majorCount > 0 && !latestPerMajor {
-		return fmt.Errorf("--major-count requires --latest-per-major")
 	}
 
 	publishers, err := registrymirror.LoadPublisherMapping(registryRepo)
@@ -105,10 +92,10 @@ func run(cmd *cobra.Command, args []string) error {
 	}
 
 	_, err = builder.BuildWithProgress(registrymirror.ScopeOptions{
-		Packages:       pkgList,
-		VersionRange:   versionRange,
-		LatestPerMajor: latestPerMajor,
-		MajorCount:     majorCount,
+		Packages:     pkgList,
+		VersionRange: versionRange,
+		MinorCount:   minorCount,
+		MajorCount:   majorCount,
 	}, progress)
 	if err != nil {
 		return err

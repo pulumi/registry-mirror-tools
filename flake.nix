@@ -24,8 +24,7 @@
           ];
 
           shellHook = ''
-            echo "Registry Mirror Tools development environment"
-            echo "Go version: $(go version)"
+            prek install --install-hooks
           '';
         };
       }
