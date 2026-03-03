@@ -5,20 +5,15 @@ import (
 	"fmt"
 	"net/url"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
-
-	"gopkg.in/yaml.v3"
 )
 
 type Publisher struct {
-	arch                   *GitArchaeologist
 	fetcher                *Fetcher
 	api                    *APIClient
 	config                 PublishConfig
-	publishers             PublisherMapping
 	mu                     sync.Mutex
 	inFlight               map[string]bool
 	publishedThisSession   map[string]bool
@@ -26,7 +21,6 @@ type Publisher struct {
 }
 
 type PublishConfig struct {
-	RegistryRepo       string
 	APIURL             string
 	Token              string
 	GithubToken        string
@@ -34,22 +28,15 @@ type PublishConfig struct {
 	MaxDependencyDepth int
 	MaxRetries         int
 	DryRun             bool
-	KeepArtifacts      bool
-	TempDir            string
 	Concurrency        int
 
-	PublisherMapping       PublisherMapping
 	PublishedVersionsCache PublishedVersionsCache
 
-	Arch    *GitArchaeologist
 	Fetcher *Fetcher
 	API     *APIClient
 }
 
 func NewPublisher(cfg PublishConfig) *Publisher {
-	if cfg.PublisherMapping == nil {
-		panic("PublisherMapping is required")
-	}
 	if cfg.MaxDependencyDepth == 0 {
 		cfg.MaxDependencyDepth = 5
 	}
@@ -60,11 +47,6 @@ func NewPublisher(cfg PublishConfig) *Publisher {
 	api := cfg.API
 	if api == nil {
 		api = NewAPIClient(cfg.APIURL, cfg.Token)
-	}
-
-	arch := cfg.Arch
-	if arch == nil {
-		arch = NewGitArchaeologist(cfg.RegistryRepo)
 	}
 
 	fetcher := cfg.Fetcher
@@ -78,18 +60,15 @@ func NewPublisher(cfg PublishConfig) *Publisher {
 	}
 
 	return &Publisher{
-		arch:                   arch,
 		fetcher:                fetcher,
 		api:                    api,
 		config:                 cfg,
-		publishers:             cfg.PublisherMapping,
 		inFlight:               make(map[string]bool),
 		publishedThisSession:   make(map[string]bool),
 		publishedVersionsCache: cache,
 	}
 }
 
-// ProgressFunc is called twice per package: before (result=nil) and after (result set).
 type ProgressFunc func(current, total int, spec PackageSpec, result *PublishResult)
 
 func (p *Publisher) Publish(specs []PackageSpec) ([]PublishResult, error) {
@@ -269,48 +248,15 @@ func (p *Publisher) publishOneWithAPI(spec PackageSpec, depth int, api *APIClien
 		Version:   spec.Version,
 	}
 
-	commit, err := p.arch.FindVersionCommit(spec.Name, spec.Version)
-	if err != nil {
-		result.Status = "failed"
-		result.Reason = "version_not_in_registry: " + err.Error()
+	if spec.SchemaURL == "" {
+		result.Status = "skipped"
+		result.Reason = "no_schema_url"
 		return result
 	}
 
-	result.RegistryYAML = fmt.Sprintf("https://github.com/pulumi/registry/blob/%s/themes/default/data/registry/packages/%s.yaml", commit, spec.Name)
+	result.Tried = append(result.Tried, spec.SchemaURL)
 
-	pkgYAML, err := p.arch.GetPackageAtCommit(commit, spec.Name)
-	if err != nil {
-		result.Status = "failed"
-		result.Reason = "yaml_parse_failed: " + err.Error()
-		return result
-	}
-
-	foundPublisher := p.publishers.Resolve(pkgYAML.Publisher)
-	if foundPublisher != spec.Publisher {
-		result.Status = "failed"
-		result.Reason = fmt.Sprintf("publisher_mismatch: expected %q, found %q", spec.Publisher, foundPublisher)
-		return result
-	}
-
-	schemaURL := BuildSchemaURL(pkgYAML)
-	if schemaURL == "" {
-		result.Status = "failed"
-		var missing []string
-		if pkgYAML.SchemaFileURL == "" {
-			missing = append(missing, "schema_file_url")
-		}
-		if pkgYAML.RepoURL == "" {
-			missing = append(missing, "repo_url")
-		}
-		if pkgYAML.SchemaFilePath == "" {
-			missing = append(missing, "schema_file_path")
-		}
-		result.Reason = fmt.Sprintf("no_schema_url: YAML missing %s", strings.Join(missing, ", "))
-		return result
-	}
-	result.Tried = append(result.Tried, schemaURL)
-
-	schemaBytes, err := p.fetcher.FetchSchema(schemaURL)
+	schemaBytes, err := p.fetcher.FetchSchema(spec.SchemaURL)
 	if err != nil {
 		result.Status = "failed"
 		result.Reason = "schema_fetch_failed: " + err.Error()
@@ -343,25 +289,12 @@ func (p *Publisher) publishOneWithAPI(spec PackageSpec, depth int, api *APIClien
 		}
 	}
 
-	docsContent, docsURL, err := p.fetchDocs(spec, pkgYAML, commit)
+	docsContent, docsURL, err := p.fetchDocs(spec)
 	if err != nil {
 		result.Status = "failed"
 		result.Reason = "docs_fetch_failed: " + err.Error()
 		result.Tried = append(result.Tried, docsURL)
 		return result
-	}
-
-	var installConfig []byte
-	installConfigURL := BuildInstallConfigURL(pkgYAML)
-	if installConfigURL != "" {
-		if content, err := p.fetcher.FetchDocs(installConfigURL); err == nil {
-			installConfig = []byte(content)
-		}
-	}
-
-	var publishedAt *int64
-	if pkgYAML.UpdatedOn > 0 {
-		publishedAt = &pkgYAML.UpdatedOn
 	}
 
 	if p.config.DryRun {
@@ -374,7 +307,7 @@ func (p *Publisher) publishOneWithAPI(spec PackageSpec, depth int, api *APIClien
 		return result
 	}
 
-	err = p.uploadWithRetry(api, spec, schemaBytes, []byte(docsContent), installConfig, publishedAt)
+	err = p.uploadWithRetry(api, spec, schemaBytes, []byte(docsContent), nil, nil)
 
 	if errors.Is(err, ErrAlreadyPublished) {
 		result.Status = "skipped"
@@ -430,22 +363,16 @@ func (p *Publisher) buildConsoleURL(spec PackageSpec) string {
 		parsed.Scheme, host, org, spec.Source, spec.Publisher, spec.Name, spec.Version)
 }
 
-func (p *Publisher) fetchDocs(spec PackageSpec, pkgYAML *RegistryPackageYAML, commit string) (string, string, error) {
-	docsURL := BuildDocsURL(pkgYAML, spec.Source)
-
-	if docsURL != "" {
-		content, err := p.fetcher.FetchDocs(docsURL)
-		if err == nil {
-			return content, docsURL, nil
-		}
+func (p *Publisher) fetchDocs(spec PackageSpec) (string, string, error) {
+	if spec.DocsURL == "" {
+		return "", "", fmt.Errorf("missing docs_url in spec")
 	}
 
-	content, err := p.arch.GetDocsAtCommit(commit, spec.Name)
-	if err == nil {
-		return content, "registry:" + commit, nil
+	content, err := p.fetcher.FetchDocs(spec.DocsURL)
+	if err != nil {
+		return "", spec.DocsURL, err
 	}
-
-	return "", docsURL, fmt.Errorf("docs not found at %s or in registry repo", docsURL)
+	return content, spec.DocsURL, nil
 }
 
 func (p *Publisher) uploadWithRetry(api *APIClient, spec PackageSpec, schema, docs, installConfig []byte, publishedAt *int64) error {
@@ -496,26 +423,4 @@ func (p *Publisher) upload(api *APIClient, spec PackageSpec, schema, docs, insta
 	}
 
 	return nil
-}
-
-func (p *Publisher) SaveArtifacts(spec PackageSpec, schema, docs []byte, meta *HugoPackageYAML) error {
-	if p.config.TempDir == "" {
-		return nil
-	}
-
-	pkgDir := filepath.Join(p.config.TempDir, spec.Name, spec.Version)
-	if err := os.MkdirAll(pkgDir, 0755); err != nil {
-		return err
-	}
-
-	if err := os.WriteFile(filepath.Join(pkgDir, "schema.json"), schema, 0644); err != nil {
-		return err
-	}
-
-	if err := os.WriteFile(filepath.Join(pkgDir, "_index.md"), docs, 0644); err != nil {
-		return err
-	}
-
-	yamlBytes, _ := yaml.Marshal(meta)
-	return os.WriteFile(filepath.Join(pkgDir, spec.Name+".yaml"), yamlBytes, 0644)
 }

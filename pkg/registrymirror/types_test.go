@@ -136,27 +136,3 @@ func TestPackageSpecRegistryURL(t *testing.T) {
 		t.Errorf("PackageSpec.RegistryURL() = %q, want %q", got, want)
 	}
 }
-
-func TestPackageStatusFromVersion(t *testing.T) {
-	tests := []struct {
-		version string
-		want    string
-	}{
-		{"0.1.0", "public_preview"},
-		{"0.99.0", "public_preview"},
-		{"v0.1.0", "public_preview"},
-		{"1.0.0", "ga"},
-		{"v1.0.0", "ga"},
-		{"4.0.0", "ga"},
-		{"10.2.3", "ga"},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.version, func(t *testing.T) {
-			got := PackageStatusFromVersion(tt.version)
-			if got != tt.want {
-				t.Errorf("PackageStatusFromVersion(%q) = %q, want %q", tt.version, got, tt.want)
-			}
-		})
-	}
-}

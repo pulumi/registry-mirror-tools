@@ -29,7 +29,6 @@ func init() {
 
 func main() {
 	var (
-		registryRepo       string
 		apiURL             string
 		token              string
 		githubToken        string
@@ -38,43 +37,34 @@ func main() {
 		maxRetries         int
 		concurrency        int
 		dryRun             bool
-		keepArtifacts      bool
 		attended           bool
 	)
 
 	cmd := &cobra.Command{
 		Use:   "registry-mirror-publish",
 		Short: "Publish packages to the registry API",
-		Long: `Full publishing pipeline for Pulumi Cloud. Performs git archaeology internally,
-fetches artifacts, resolves dependencies, and uploads to the registry API.
+		Long: `Publish packages to the registry API.
 
-Input: Package specs from stdin, one of:
-  - JSON array: [{"source":"pulumi","publisher":"pulumi","name":"aws","version":"6.55.0"}]
-  - Line-separated registry URLs: pulumi/pulumi/aws@6.55.0
+Input: NDJSON from discover (one JSON object per line):
+  {"source":"pulumi","publisher":"pulumi","name":"aws","version":"6.55.0","schema_url":"...","docs_url":"..."}
+
+The input MUST include schema_url and docs_url. Use registry-mirror-discover to generate this.
 
 Output: JSON lines to stdout (one per package)`,
-		Example: `  # Direct pipeline from scope
-  registry-mirror-scope from-usage --limit 10 | \
-    registry-mirror-publish --registry-repo /path/to/registry
+		Example: `  # Pipeline from discover
+  registry-mirror-discover --packages aws,random --minor-count 1 | \
+    registry-mirror-publish
 
   # Single package with dry run
-  echo "pulumi/pulumi/aws@6.55.0" | \
-    registry-mirror-publish --registry-repo /path/to/registry --dry-run
+  registry-mirror-discover --packages aws --minor-count 1 | \
+    registry-mirror-publish --dry-run
 
   # Interactive mode
-  registry-mirror-scope from-registry --package random | \
-    registry-mirror-publish --registry-repo /path/to/registry --attended`,
+  registry-mirror-discover --packages random --minor-count 1 | \
+    registry-mirror-publish --attended`,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if registryRepo == "" {
-				return fmt.Errorf("--registry-repo is required")
-			}
 			if token == "" && !dryRun {
 				return fmt.Errorf("--token or PULUMI_ACCESS_TOKEN is required")
-			}
-
-			publishers, err := registrymirror.LoadPublisherMapping(registryRepo)
-			if err != nil {
-				return fmt.Errorf("failed to load publisher mapping: %w", err)
 			}
 
 			specs, err := readSpecs()
@@ -160,17 +150,7 @@ Output: JSON lines to stdout (one per package)`,
 				specs = approved
 			}
 
-			var tempDir string
-			if keepArtifacts {
-				tempDir, err = os.MkdirTemp("", "registry-mirror-artifacts-*")
-				if err != nil {
-					return fmt.Errorf("failed to create temp dir: %w", err)
-				}
-				fmt.Fprintf(os.Stderr, "Keeping artifacts in: %s\n", tempDir)
-			}
-
 			publisher := registrymirror.NewPublisher(registrymirror.PublishConfig{
-				RegistryRepo:           registryRepo,
 				APIURL:                 apiURL,
 				Token:                  token,
 				GithubToken:            githubToken,
@@ -179,9 +159,6 @@ Output: JSON lines to stdout (one per package)`,
 				MaxRetries:             maxRetries,
 				Concurrency:            concurrency,
 				DryRun:                 dryRun,
-				KeepArtifacts:          keepArtifacts,
-				TempDir:                tempDir,
-				PublisherMapping:       publishers,
 				PublishedVersionsCache: cache,
 			})
 
@@ -237,7 +214,6 @@ Output: JSON lines to stdout (one per package)`,
 		},
 	}
 
-	cmd.Flags().StringVar(&registryRepo, "registry-repo", os.Getenv("REGISTRY_REPO"), "Path to local registry clone (required)")
 	cmd.Flags().StringVar(&apiURL, "api-url", envOr("PULUMI_API_URL", "https://api.pulumi.com"), "Registry API URL")
 	cmd.Flags().StringVar(&token, "token", os.Getenv("PULUMI_ACCESS_TOKEN"), "API token")
 	cmd.Flags().StringVar(&githubToken, "github-token", os.Getenv("GITHUB_TOKEN"), "GitHub token for rate limits")
@@ -246,7 +222,6 @@ Output: JSON lines to stdout (one per package)`,
 	cmd.Flags().IntVar(&maxRetries, "max-retries", 3, "Retries per package for transient errors")
 	cmd.Flags().IntVar(&concurrency, "concurrency", 4, "Number of parallel workers for publishing")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "Show what would be published without publishing")
-	cmd.Flags().BoolVar(&keepArtifacts, "keep-artifacts", false, "Keep dug artifacts in temp dir (for debugging)")
 	cmd.Flags().BoolVar(&attended, "attended", false, "Interactive mode: confirm each version ([Y]es, [p]ackage, [a]ll, [n]o)")
 
 	cmd.SilenceUsage = true
@@ -349,39 +324,7 @@ func countRemaining(specs []registrymirror.PackageSpec, pkgKey string) int {
 }
 
 func readSpecs() ([]registrymirror.PackageSpec, error) {
-	data, err := io.ReadAll(os.Stdin)
-	if err != nil {
-		return nil, err
-	}
-
-	input := strings.TrimSpace(string(data))
-	if input == "" {
-		return nil, nil
-	}
-
-	if strings.HasPrefix(input, "[") {
-		var specs []registrymirror.PackageSpec
-		if err := json.Unmarshal([]byte(input), &specs); err != nil {
-			return nil, fmt.Errorf("invalid JSON: %w", err)
-		}
-		return specs, nil
-	}
-
-	var specs []registrymirror.PackageSpec
-	scanner := bufio.NewScanner(strings.NewReader(input))
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-		spec, err := registrymirror.ParsePackageSpec(line)
-		if err != nil {
-			return nil, fmt.Errorf("invalid package spec %q: %w", line, err)
-		}
-		specs = append(specs, spec)
-	}
-
-	return specs, scanner.Err()
+	return registrymirror.ParseSpecsFromReader(os.Stdin)
 }
 
 func envOr(key, fallback string) string {

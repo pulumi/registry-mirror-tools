@@ -10,35 +10,29 @@ import (
 	rmtesting "github.com/pulumi/registry-mirror-tools/pkg/registrymirror/testing"
 )
 
-var publishTestPublishers = PublisherMapping{
-	"Pulumi":      "pulumi",
-	"Pulumiverse": "pulumiverse",
-}
-
-func setupPublishTestDeps() (*rmtesting.FakeGitRepo, *rmtesting.FakeHTTPClient) {
-	repo := rmtesting.NewFakeGitRepo()
-
-	repo.AddFile("themes/default/data/registry/packages/testpkg.yaml",
-		[]byte(rmtesting.SamplePackageYAML("testpkg", "1.0.0", "Pulumi")))
-	repo.AddFile("themes/default/content/registry/packages/testpkg/_index.md",
-		[]byte(rmtesting.SampleDocs("testpkg")))
-
-	repo.AddFileVersion("themes/default/data/registry/packages/testpkg.yaml",
-		"commit1", []byte(rmtesting.SamplePackageYAML("testpkg", "1.0.0", "Pulumi")))
-	repo.AddFileVersion("themes/default/content/registry/packages/testpkg/_index.md",
-		"commit1", []byte(rmtesting.SampleDocs("testpkg")))
-
+func setupPublishTestDeps() *rmtesting.FakeHTTPClient {
 	httpClient := rmtesting.NewFakeHTTPClient()
 	httpClient.OnGet("/pulumi/pulumi-testpkg/v1.0.0/provider/cmd/pulumi-resource-testpkg/schema.json",
 		[]byte(rmtesting.SampleSchema("testpkg", "1.0.0")))
 	httpClient.OnGet("/pulumi/pulumi-testpkg/v1.0.0/docs/_index.md",
 		[]byte(rmtesting.SampleDocs("testpkg")))
 
-	return repo, httpClient
+	return httpClient
+}
+
+func testSpec() PackageSpec {
+	return PackageSpec{
+		Source:    "pulumi",
+		Publisher: "pulumi",
+		Name:      "testpkg",
+		Version:   "1.0.0",
+		SchemaURL: "https://raw.githubusercontent.com/pulumi/pulumi-testpkg/v1.0.0/provider/cmd/pulumi-resource-testpkg/schema.json",
+		DocsURL:   "https://raw.githubusercontent.com/pulumi/pulumi-testpkg/v1.0.0/docs/_index.md",
+	}
 }
 
 func TestPublisher_PublishOne_Success(t *testing.T) {
-	repo, httpClient := setupPublishTestDeps()
+	httpClient := setupPublishTestDeps()
 
 	httpClient.OnPost("/api/registry/packages/pulumi/pulumi/testpkg/versions", http.StatusOK,
 		[]byte(rmtesting.StartPublishResponseJSON("op-123")))
@@ -47,22 +41,14 @@ func TestPublisher_PublishOne_Success(t *testing.T) {
 	httpClient.OnPost("/api/registry/packages/pulumi/pulumi/testpkg/versions/1.0.0/complete", http.StatusOK, nil)
 
 	api := NewAPIClientWithHTTPClient("https://api.example.com", "token", httpClient)
-	arch := NewGitArchaeologistWithRepo(repo)
 	fetcher := NewFetcherWithClient(httpClient, "")
 
 	publisher := NewPublisher(PublishConfig{
-		API:              api,
-		Arch:             arch,
-		Fetcher:          fetcher,
-		PublisherMapping: publishTestPublishers,
+		API:     api,
+		Fetcher: fetcher,
 	})
 
-	spec := PackageSpec{
-		Source:    "pulumi",
-		Publisher: "pulumi",
-		Name:      "testpkg",
-		Version:   "1.0.0",
-	}
+	spec := testSpec()
 
 	results, err := publisher.Publish([]PackageSpec{spec})
 	if err != nil {
@@ -78,20 +64,15 @@ func TestPublisher_PublishOne_Success(t *testing.T) {
 	}
 }
 
-func TestPublisher_PublishOne_AlreadyPublished(t *testing.T) {
-	repo, httpClient := setupPublishTestDeps()
-
-	httpClient.OnPost("/api/registry/packages/pulumi/pulumi/testpkg/versions", http.StatusConflict, nil)
+func TestPublisher_PublishOne_MissingSchemaURL(t *testing.T) {
+	httpClient := setupPublishTestDeps()
 
 	api := NewAPIClientWithHTTPClient("https://api.example.com", "token", httpClient)
-	arch := NewGitArchaeologistWithRepo(repo)
 	fetcher := NewFetcherWithClient(httpClient, "")
 
 	publisher := NewPublisher(PublishConfig{
-		API:              api,
-		Arch:             arch,
-		Fetcher:          fetcher,
-		PublisherMapping: publishTestPublishers,
+		API:     api,
+		Fetcher: fetcher,
 	})
 
 	spec := PackageSpec{
@@ -106,32 +87,49 @@ func TestPublisher_PublishOne_AlreadyPublished(t *testing.T) {
 	if results[0].Status != "skipped" {
 		t.Errorf("Status = %q, want %q", results[0].Status, "skipped")
 	}
+	if results[0].Reason != "no_schema_url" {
+		t.Errorf("Reason = %q, want %q", results[0].Reason, "no_schema_url")
+	}
+}
+
+func TestPublisher_PublishOne_AlreadyPublished(t *testing.T) {
+	httpClient := setupPublishTestDeps()
+
+	httpClient.OnPost("/api/registry/packages/pulumi/pulumi/testpkg/versions", http.StatusConflict, nil)
+
+	api := NewAPIClientWithHTTPClient("https://api.example.com", "token", httpClient)
+	fetcher := NewFetcherWithClient(httpClient, "")
+
+	publisher := NewPublisher(PublishConfig{
+		API:     api,
+		Fetcher: fetcher,
+	})
+
+	spec := testSpec()
+
+	results, _ := publisher.Publish([]PackageSpec{spec})
+
+	if results[0].Status != "skipped" {
+		t.Errorf("Status = %q, want %q", results[0].Status, "skipped")
+	}
 	if results[0].Reason != "already_published" {
 		t.Errorf("Reason = %q, want %q", results[0].Reason, "already_published")
 	}
 }
 
 func TestPublisher_PublishOne_DryRun(t *testing.T) {
-	repo, httpClient := setupPublishTestDeps()
+	httpClient := setupPublishTestDeps()
 
 	api := NewAPIClientWithHTTPClient("https://api.example.com", "token", httpClient)
-	arch := NewGitArchaeologistWithRepo(repo)
 	fetcher := NewFetcherWithClient(httpClient, "")
 
 	publisher := NewPublisher(PublishConfig{
-		API:              api,
-		Arch:             arch,
-		Fetcher:          fetcher,
-		PublisherMapping: publishTestPublishers,
-		DryRun:           true,
+		API:     api,
+		Fetcher: fetcher,
+		DryRun:  true,
 	})
 
-	spec := PackageSpec{
-		Source:    "pulumi",
-		Publisher: "pulumi",
-		Name:      "testpkg",
-		Version:   "1.0.0",
-	}
+	spec := testSpec()
 
 	results, _ := publisher.Publish([]PackageSpec{spec})
 
@@ -147,39 +145,8 @@ func TestPublisher_PublishOne_DryRun(t *testing.T) {
 	}
 }
 
-func TestPublisher_PublishOne_VersionNotFound(t *testing.T) {
-	repo, httpClient := setupPublishTestDeps()
-
-	api := NewAPIClientWithHTTPClient("https://api.example.com", "token", httpClient)
-	arch := NewGitArchaeologistWithRepo(repo)
-	fetcher := NewFetcherWithClient(httpClient, "")
-
-	publisher := NewPublisher(PublishConfig{
-		API:              api,
-		Arch:             arch,
-		Fetcher:          fetcher,
-		PublisherMapping: publishTestPublishers,
-	})
-
-	spec := PackageSpec{
-		Source:    "pulumi",
-		Publisher: "pulumi",
-		Name:      "testpkg",
-		Version:   "99.0.0",
-	}
-
-	results, _ := publisher.Publish([]PackageSpec{spec})
-
-	if results[0].Status != "failed" {
-		t.Errorf("Status = %q, want %q", results[0].Status, "failed")
-	}
-	if results[0].Reason == "" {
-		t.Error("Expected non-empty Reason for failed publish")
-	}
-}
-
 func TestPublisher_PublishOne_SessionDedup(t *testing.T) {
-	repo, httpClient := setupPublishTestDeps()
+	httpClient := setupPublishTestDeps()
 
 	httpClient.OnPost("/api/registry/packages/pulumi/pulumi/testpkg/versions", http.StatusOK,
 		[]byte(rmtesting.StartPublishResponseJSON("op-123")))
@@ -188,22 +155,14 @@ func TestPublisher_PublishOne_SessionDedup(t *testing.T) {
 	httpClient.OnPost("/api/registry/packages/pulumi/pulumi/testpkg/versions/1.0.0/complete", http.StatusOK, nil)
 
 	api := NewAPIClientWithHTTPClient("https://api.example.com", "token", httpClient)
-	arch := NewGitArchaeologistWithRepo(repo)
 	fetcher := NewFetcherWithClient(httpClient, "")
 
 	publisher := NewPublisher(PublishConfig{
-		API:              api,
-		Arch:             arch,
-		Fetcher:          fetcher,
-		PublisherMapping: publishTestPublishers,
+		API:     api,
+		Fetcher: fetcher,
 	})
 
-	spec := PackageSpec{
-		Source:    "pulumi",
-		Publisher: "pulumi",
-		Name:      "testpkg",
-		Version:   "1.0.0",
-	}
+	spec := testSpec()
 
 	results, _ := publisher.Publish([]PackageSpec{spec, spec})
 
@@ -218,139 +177,8 @@ func TestPublisher_PublishOne_SessionDedup(t *testing.T) {
 	}
 }
 
-func TestPublisher_PublishOne_DependencyResolution(t *testing.T) {
-	repo := rmtesting.NewFakeGitRepo()
-
-	repo.AddFile("themes/default/data/registry/packages/parameterized.yaml",
-		[]byte(rmtesting.SamplePackageYAML("parameterized", "1.0.0", "Pulumi")))
-	repo.AddFile("themes/default/data/registry/packages/basepkg.yaml",
-		[]byte(rmtesting.SamplePackageYAML("basepkg", "2.0.0", "Pulumi")))
-	repo.AddFile("themes/default/content/registry/packages/parameterized/_index.md",
-		[]byte(rmtesting.SampleDocs("parameterized")))
-	repo.AddFile("themes/default/content/registry/packages/basepkg/_index.md",
-		[]byte(rmtesting.SampleDocs("basepkg")))
-
-	repo.AddFileVersion("themes/default/data/registry/packages/parameterized.yaml",
-		"commit1", []byte(rmtesting.SamplePackageYAML("parameterized", "1.0.0", "Pulumi")))
-	repo.AddFileVersion("themes/default/data/registry/packages/basepkg.yaml",
-		"commit2", []byte(rmtesting.SamplePackageYAML("basepkg", "2.0.0", "Pulumi")))
-	repo.AddFileVersion("themes/default/content/registry/packages/parameterized/_index.md",
-		"commit1", []byte(rmtesting.SampleDocs("parameterized")))
-	repo.AddFileVersion("themes/default/content/registry/packages/basepkg/_index.md",
-		"commit2", []byte(rmtesting.SampleDocs("basepkg")))
-
-	httpClient := rmtesting.NewFakeHTTPClient()
-
-	httpClient.OnGet("/pulumi/pulumi-parameterized/v1.0.0/provider/cmd/pulumi-resource-parameterized/schema.json",
-		[]byte(rmtesting.SampleParameterizedSchema("parameterized", "1.0.0", "basepkg", "2.0.0")))
-	httpClient.OnGet("/pulumi/pulumi-parameterized/v1.0.0/docs/_index.md",
-		[]byte(rmtesting.SampleDocs("parameterized")))
-
-	httpClient.OnGet("/pulumi/pulumi-basepkg/v2.0.0/provider/cmd/pulumi-resource-basepkg/schema.json",
-		[]byte(rmtesting.SampleSchema("basepkg", "2.0.0")))
-	httpClient.OnGet("/pulumi/pulumi-basepkg/v2.0.0/docs/_index.md",
-		[]byte(rmtesting.SampleDocs("basepkg")))
-
-	httpClient.OnGetStatus("/api/registry/packages/pulumi/pulumi/basepkg/versions/2.0.0", http.StatusNotFound, nil)
-
-	httpClient.OnPost("/api/registry/packages/pulumi/pulumi/basepkg/versions", http.StatusOK,
-		[]byte(rmtesting.StartPublishResponseJSON("op-base")))
-	httpClient.OnPost("/api/registry/packages/pulumi/pulumi/parameterized/versions", http.StatusOK,
-		[]byte(rmtesting.StartPublishResponseJSON("op-param")))
-	httpClient.OnPut("/upload/*", http.StatusOK, nil)
-	httpClient.OnPost("/api/registry/packages/pulumi/pulumi/basepkg/versions/2.0.0/complete", http.StatusOK, nil)
-	httpClient.OnPost("/api/registry/packages/pulumi/pulumi/parameterized/versions/1.0.0/complete", http.StatusOK, nil)
-
-	api := NewAPIClientWithHTTPClient("https://api.example.com", "token", httpClient)
-	arch := NewGitArchaeologistWithRepo(repo)
-	fetcher := NewFetcherWithClient(httpClient, "")
-
-	publisher := NewPublisher(PublishConfig{
-		API:              api,
-		Arch:             arch,
-		Fetcher:          fetcher,
-		PublisherMapping: publishTestPublishers,
-	})
-
-	spec := PackageSpec{
-		Source:    "pulumi",
-		Publisher: "pulumi",
-		Name:      "parameterized",
-		Version:   "1.0.0",
-	}
-
-	results, _ := publisher.Publish([]PackageSpec{spec})
-
-	if results[0].Status != "published" {
-		t.Errorf("Status = %q, want %q", results[0].Status, "published")
-	}
-
-	if len(results[0].ResolvedDeps) != 1 {
-		t.Errorf("ResolvedDeps = %v, want 1 dependency", results[0].ResolvedDeps)
-	}
-}
-
-func TestPublisher_PublishOne_MaxDepthExceeded(t *testing.T) {
-	repo := rmtesting.NewFakeGitRepo()
-
-	repo.AddFile("themes/default/data/registry/packages/level0.yaml",
-		[]byte(rmtesting.SamplePackageYAML("level0", "1.0.0", "Pulumi")))
-	repo.AddFile("themes/default/data/registry/packages/level1.yaml",
-		[]byte(rmtesting.SamplePackageYAML("level1", "1.0.0", "Pulumi")))
-	repo.AddFile("themes/default/content/registry/packages/level0/_index.md",
-		[]byte(rmtesting.SampleDocs("level0")))
-	repo.AddFile("themes/default/content/registry/packages/level1/_index.md",
-		[]byte(rmtesting.SampleDocs("level1")))
-
-	repo.AddFileVersion("themes/default/data/registry/packages/level0.yaml",
-		"commit0", []byte(rmtesting.SamplePackageYAML("level0", "1.0.0", "Pulumi")))
-	repo.AddFileVersion("themes/default/data/registry/packages/level1.yaml",
-		"commit1", []byte(rmtesting.SamplePackageYAML("level1", "1.0.0", "Pulumi")))
-	repo.AddFileVersion("themes/default/content/registry/packages/level0/_index.md",
-		"commit0", []byte(rmtesting.SampleDocs("level0")))
-	repo.AddFileVersion("themes/default/content/registry/packages/level1/_index.md",
-		"commit1", []byte(rmtesting.SampleDocs("level1")))
-
-	httpClient := rmtesting.NewFakeHTTPClient()
-
-	httpClient.OnGet("/pulumi/pulumi-level0/v1.0.0/provider/cmd/pulumi-resource-level0/schema.json",
-		[]byte(rmtesting.SampleParameterizedSchema("level0", "1.0.0", "level1", "1.0.0")))
-	httpClient.OnGet("/pulumi/pulumi-level0/v1.0.0/docs/_index.md",
-		[]byte(rmtesting.SampleDocs("level0")))
-
-	httpClient.OnGetStatus("/api/registry/packages/pulumi/pulumi/level1/versions/1.0.0", http.StatusNotFound, nil)
-
-	api := NewAPIClientWithHTTPClient("https://api.example.com", "token", httpClient)
-	arch := NewGitArchaeologistWithRepo(repo)
-	fetcher := NewFetcherWithClient(httpClient, "")
-
-	publisher := NewPublisher(PublishConfig{
-		API:                api,
-		Arch:               arch,
-		Fetcher:            fetcher,
-		PublisherMapping:   publishTestPublishers,
-		MaxDependencyDepth: 1,
-	})
-
-	spec := PackageSpec{
-		Source:    "pulumi",
-		Publisher: "pulumi",
-		Name:      "level0",
-		Version:   "1.0.0",
-	}
-
-	results, _ := publisher.Publish([]PackageSpec{spec})
-
-	if results[0].Status != "failed" {
-		t.Errorf("Status = %q, want %q", results[0].Status, "failed")
-	}
-	if !strings.Contains(results[0].Reason, "dependency_failed") {
-		t.Errorf("Reason = %q, want to contain %q", results[0].Reason, "dependency_failed")
-	}
-}
-
 func TestPublisher_UploadWithRetry_Success(t *testing.T) {
-	repo, httpClient := setupPublishTestDeps()
+	httpClient := setupPublishTestDeps()
 
 	callCount := 0
 	httpClient.OnFunc("POST", "/api/registry/packages/pulumi/pulumi/testpkg/versions", func(req *http.Request) *http.Response {
@@ -370,23 +198,15 @@ func TestPublisher_UploadWithRetry_Success(t *testing.T) {
 	httpClient.OnPost("/api/registry/packages/pulumi/pulumi/testpkg/versions/1.0.0/complete", http.StatusOK, nil)
 
 	api := NewAPIClientWithHTTPClient("https://api.example.com", "token", httpClient)
-	arch := NewGitArchaeologistWithRepo(repo)
 	fetcher := NewFetcherWithClient(httpClient, "")
 
 	publisher := NewPublisher(PublishConfig{
-		API:              api,
-		Arch:             arch,
-		Fetcher:          fetcher,
-		PublisherMapping: publishTestPublishers,
-		MaxRetries:       3,
+		API:        api,
+		Fetcher:    fetcher,
+		MaxRetries: 3,
 	})
 
-	spec := PackageSpec{
-		Source:    "pulumi",
-		Publisher: "pulumi",
-		Name:      "testpkg",
-		Version:   "1.0.0",
-	}
+	spec := testSpec()
 
 	results, _ := publisher.Publish([]PackageSpec{spec})
 
@@ -399,7 +219,7 @@ func TestPublisher_UploadWithRetry_Success(t *testing.T) {
 }
 
 func TestPublisher_UploadWithRetry_NoRetryOnConflict(t *testing.T) {
-	repo, httpClient := setupPublishTestDeps()
+	httpClient := setupPublishTestDeps()
 
 	callCount := 0
 	httpClient.OnFunc("POST", "/api/registry/packages/pulumi/pulumi/testpkg/versions", func(req *http.Request) *http.Response {
@@ -411,23 +231,15 @@ func TestPublisher_UploadWithRetry_NoRetryOnConflict(t *testing.T) {
 	})
 
 	api := NewAPIClientWithHTTPClient("https://api.example.com", "token", httpClient)
-	arch := NewGitArchaeologistWithRepo(repo)
 	fetcher := NewFetcherWithClient(httpClient, "")
 
 	publisher := NewPublisher(PublishConfig{
-		API:              api,
-		Arch:             arch,
-		Fetcher:          fetcher,
-		PublisherMapping: publishTestPublishers,
-		MaxRetries:       3,
+		API:        api,
+		Fetcher:    fetcher,
+		MaxRetries: 3,
 	})
 
-	spec := PackageSpec{
-		Source:    "pulumi",
-		Publisher: "pulumi",
-		Name:      "testpkg",
-		Version:   "1.0.0",
-	}
+	spec := testSpec()
 
 	results, _ := publisher.Publish([]PackageSpec{spec})
 
@@ -440,7 +252,7 @@ func TestPublisher_UploadWithRetry_NoRetryOnConflict(t *testing.T) {
 }
 
 func TestPublisher_Progress(t *testing.T) {
-	repo, httpClient := setupPublishTestDeps()
+	httpClient := setupPublishTestDeps()
 
 	httpClient.OnPost("/api/registry/packages/pulumi/pulumi/testpkg/versions", http.StatusOK,
 		[]byte(rmtesting.StartPublishResponseJSON("op-123")))
@@ -448,22 +260,14 @@ func TestPublisher_Progress(t *testing.T) {
 	httpClient.OnPost("/api/registry/packages/pulumi/pulumi/testpkg/versions/1.0.0/complete", http.StatusOK, nil)
 
 	api := NewAPIClientWithHTTPClient("https://api.example.com", "token", httpClient)
-	arch := NewGitArchaeologistWithRepo(repo)
 	fetcher := NewFetcherWithClient(httpClient, "")
 
 	publisher := NewPublisher(PublishConfig{
-		API:              api,
-		Arch:             arch,
-		Fetcher:          fetcher,
-		PublisherMapping: publishTestPublishers,
+		API:     api,
+		Fetcher: fetcher,
 	})
 
-	spec := PackageSpec{
-		Source:    "pulumi",
-		Publisher: "pulumi",
-		Name:      "testpkg",
-		Version:   "1.0.0",
-	}
+	spec := testSpec()
 
 	var progressCalls int
 	var beforeCalls, afterCalls int
@@ -513,23 +317,12 @@ func TestInterleaveByPackage(t *testing.T) {
 	}
 }
 
-func setupMultiPackageTestDeps() (*rmtesting.FakeGitRepo, *rmtesting.FakeHTTPClient) {
-	repo := rmtesting.NewFakeGitRepo()
+func setupMultiPackageTestDeps() *rmtesting.FakeHTTPClient {
 	httpClient := rmtesting.NewFakeHTTPClient()
 
 	for i := 1; i <= 5; i++ {
 		name := "pkg" + string(rune('0'+i))
 		version := "1.0.0"
-
-		repo.AddFile("themes/default/data/registry/packages/"+name+".yaml",
-			[]byte(rmtesting.SamplePackageYAML(name, version, "Pulumi")))
-		repo.AddFile("themes/default/content/registry/packages/"+name+"/_index.md",
-			[]byte(rmtesting.SampleDocs(name)))
-
-		repo.AddFileVersion("themes/default/data/registry/packages/"+name+".yaml",
-			"commit"+name, []byte(rmtesting.SamplePackageYAML(name, version, "Pulumi")))
-		repo.AddFileVersion("themes/default/content/registry/packages/"+name+"/_index.md",
-			"commit"+name, []byte(rmtesting.SampleDocs(name)))
 
 		httpClient.OnGet("/pulumi/pulumi-"+name+"/v"+version+"/provider/cmd/pulumi-resource-"+name+"/schema.json",
 			[]byte(rmtesting.SampleSchema(name, version)))
@@ -542,32 +335,35 @@ func setupMultiPackageTestDeps() (*rmtesting.FakeGitRepo, *rmtesting.FakeHTTPCli
 	}
 	httpClient.OnPut("/upload/*", http.StatusOK, nil)
 
-	return repo, httpClient
+	return httpClient
+}
+
+func multiPackageSpec(name string) PackageSpec {
+	return PackageSpec{
+		Source:    "pulumi",
+		Publisher: "pulumi",
+		Name:      name,
+		Version:   "1.0.0",
+		SchemaURL: "https://raw.githubusercontent.com/pulumi/pulumi-" + name + "/v1.0.0/provider/cmd/pulumi-resource-" + name + "/schema.json",
+		DocsURL:   "https://raw.githubusercontent.com/pulumi/pulumi-" + name + "/v1.0.0/docs/_index.md",
+	}
 }
 
 func TestPublisher_PublishParallel(t *testing.T) {
-	repo, httpClient := setupMultiPackageTestDeps()
+	httpClient := setupMultiPackageTestDeps()
 
 	api := NewAPIClientWithHTTPClient("https://api.example.com", "token", httpClient)
-	arch := NewGitArchaeologistWithRepo(repo)
 	fetcher := NewFetcherWithClient(httpClient, "")
 
 	publisher := NewPublisher(PublishConfig{
-		API:              api,
-		Arch:             arch,
-		Fetcher:          fetcher,
-		PublisherMapping: publishTestPublishers,
-		Concurrency:      3,
+		API:         api,
+		Fetcher:     fetcher,
+		Concurrency: 3,
 	})
 
 	var specs []PackageSpec
 	for i := 1; i <= 5; i++ {
-		specs = append(specs, PackageSpec{
-			Source:    "pulumi",
-			Publisher: "pulumi",
-			Name:      "pkg" + string(rune('0'+i)),
-			Version:   "1.0.0",
-		})
+		specs = append(specs, multiPackageSpec("pkg"+string(rune('0'+i))))
 	}
 
 	results, err := publisher.Publish(specs)
@@ -587,26 +383,18 @@ func TestPublisher_PublishParallel(t *testing.T) {
 }
 
 func TestPublisher_PublishParallel_SessionDedup(t *testing.T) {
-	repo, httpClient := setupMultiPackageTestDeps()
+	httpClient := setupMultiPackageTestDeps()
 
 	api := NewAPIClientWithHTTPClient("https://api.example.com", "token", httpClient)
-	arch := NewGitArchaeologistWithRepo(repo)
 	fetcher := NewFetcherWithClient(httpClient, "")
 
 	publisher := NewPublisher(PublishConfig{
-		API:              api,
-		Arch:             arch,
-		Fetcher:          fetcher,
-		PublisherMapping: publishTestPublishers,
-		Concurrency:      2,
+		API:         api,
+		Fetcher:     fetcher,
+		Concurrency: 2,
 	})
 
-	spec := PackageSpec{
-		Source:    "pulumi",
-		Publisher: "pulumi",
-		Name:      "pkg1",
-		Version:   "1.0.0",
-	}
+	spec := multiPackageSpec("pkg1")
 
 	results, err := publisher.Publish([]PackageSpec{spec, spec, spec})
 	if err != nil {
@@ -633,28 +421,20 @@ func TestPublisher_PublishParallel_SessionDedup(t *testing.T) {
 }
 
 func TestPublisher_PublishParallel_Progress(t *testing.T) {
-	repo, httpClient := setupMultiPackageTestDeps()
+	httpClient := setupMultiPackageTestDeps()
 
 	api := NewAPIClientWithHTTPClient("https://api.example.com", "token", httpClient)
-	arch := NewGitArchaeologistWithRepo(repo)
 	fetcher := NewFetcherWithClient(httpClient, "")
 
 	publisher := NewPublisher(PublishConfig{
-		API:              api,
-		Arch:             arch,
-		Fetcher:          fetcher,
-		PublisherMapping: publishTestPublishers,
-		Concurrency:      2,
+		API:         api,
+		Fetcher:     fetcher,
+		Concurrency: 2,
 	})
 
 	var specs []PackageSpec
 	for i := 1; i <= 3; i++ {
-		specs = append(specs, PackageSpec{
-			Source:    "pulumi",
-			Publisher: "pulumi",
-			Name:      "pkg" + string(rune('0'+i)),
-			Version:   "1.0.0",
-		})
+		specs = append(specs, multiPackageSpec("pkg"+string(rune('0'+i))))
 	}
 
 	var mu sync.Mutex

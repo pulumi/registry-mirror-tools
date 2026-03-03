@@ -6,17 +6,15 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 )
 
-// PackageSpec supports two formats:
-//   - registry://packages/source/publisher/name@version
-//   - source/publisher/name@version
 type PackageSpec struct {
-	Source    string `json:"source"`    // "pulumi" or "opentofu"
-	Publisher string `json:"publisher"` // e.g., "pulumi", "pulumiverse"
+	Source    string `json:"source"`
+	Publisher string `json:"publisher"`
 	Name      string `json:"name"`
 	Version   string `json:"version"`
+	SchemaURL string `json:"schema_url,omitempty"`
+	DocsURL   string `json:"docs_url,omitempty"`
 }
 
 func ParsePackageSpec(s string) (PackageSpec, error) {
@@ -76,39 +74,6 @@ type BaseProvider struct {
 	Version   string `json:"version"`
 }
 
-type HugoPackageYAML struct {
-	Name          string `yaml:"name"`
-	Version       string `yaml:"version"`
-	Title         string `yaml:"title"`
-	Description   string `yaml:"description"`
-	Publisher     string `yaml:"publisher"`
-	RepoURL       string `yaml:"repo_url"`
-	SchemaFileURL string `yaml:"schema_file_url"`
-	LogoURL       string `yaml:"logo_url"`
-	Category      string `yaml:"category"`
-	Component     bool   `yaml:"component"`
-	Native        bool   `yaml:"native"`
-	Featured      bool   `yaml:"featured"`
-	PackageStatus string `yaml:"package_status"` // "ga" or "public_preview"
-	UpdatedOn     int64  `yaml:"updated_on"`     // Unix timestamp
-}
-
-type ManifestEntry struct {
-	Source    string   `json:"source"`
-	Publisher string   `json:"publisher"`
-	Name      string   `json:"name"`
-	Version   string   `json:"version"`
-	Status    string   `json:"status"` // "ok" or "failed"
-	Path      string   `json:"path,omitempty"`
-	Error     string   `json:"error,omitempty"`
-	Tried     []string `json:"tried,omitempty"`
-}
-
-type Manifest struct {
-	FetchedAt time.Time       `json:"fetched_at"`
-	Packages  []ManifestEntry `json:"packages"`
-}
-
 type PublishResult struct {
 	Source       string   `json:"source"`
 	Publisher    string   `json:"publisher"`
@@ -164,20 +129,4 @@ func LoadPublisherMapping(registryRepo string) (PublisherMapping, error) {
 	}
 
 	return mapping, nil
-}
-
-var FeaturedPackages = map[string]bool{
-	"aws":          true,
-	"azure-native": true,
-	"gcp":          true,
-	"kubernetes":   true,
-}
-
-// v0.x versions are considered public preview, everything else is GA.
-func PackageStatusFromVersion(version string) string {
-	v := normalizeVersion(version)
-	if len(v) > 0 && v[0] == '0' {
-		return "public_preview"
-	}
-	return "ga"
 }

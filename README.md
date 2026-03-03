@@ -1,16 +1,15 @@
-# Registry Mirror Tools
+# Registry mirror tools
 
 Tools for publishing Pulumi provider packages to a registry mirror.
 
 ## Tools
 
-Three commands that work together via pipes:
+Two commands that work together via pipes:
 
-- `registry-mirror-scope` - discovers package versions from the [pulumi/registry](https://github.com/pulumi/registry) git history
+- `registry-mirror-discover` - discovers package versions and resolves schema URLs from the [pulumi/registry](https://github.com/pulumi/registry) git history
 - `registry-mirror-publish` - publishes packages to a registry API
-- `registry-mirror-dig` - extracts artifacts (schema, docs, metadata) to disk for historical versions
 
-Typical flow: `scope` outputs package specs, `publish` or `dig` reads them from stdin.
+Typical flow: `discover` outputs package specs with URLs, `publish` reads them from stdin and uploads to the API.
 
 ![Attended mode publishing](assets/publish-attended-mode.png)
 
@@ -27,24 +26,29 @@ export PULUMI_API_URL=https://api.your-instance.com
 
 ### Publish a specific version
 
-The simplest case: publish a single package version. The format is `source/publisher/name@version`:
+Discover and publish a single package version:
 
 ```bash
-echo "pulumi/pulumi/aws@6.50.0" | registry-mirror-publish
+echo "pulumi/pulumi/aws@6.50.0" | registry-mirror-discover | registry-mirror-publish
 ```
 
-### Discover versions with scope
+### Discover versions
 
-Use `scope` to find versions from the registry repo's git history. Here we get the latest version of the `random` package (`--minor-count 1` means one version per major):
+Use `discover` to find versions from the registry repo's git history. Here we get the latest version of the `random` package (`--minor-count 1` means one version per major):
 
 ```bash
-registry-mirror-scope --packages random --minor-count 1
+registry-mirror-discover --packages random --minor-count 1
+```
+
+Output is NDJSON (newline-delimited JSON) with schema URLs:
+```json
+{"source":"pulumi","publisher":"pulumi","name":"random","version":"4.16.0","schema_url":"https://...","docs_url":"https://..."}
 ```
 
 Pipe to `publish`:
 
 ```bash
-registry-mirror-scope --packages random --minor-count 1 | registry-mirror-publish
+registry-mirror-discover --packages random --minor-count 1 | registry-mirror-publish
 ```
 
 ### Filter versions
@@ -52,7 +56,7 @@ registry-mirror-scope --packages random --minor-count 1 | registry-mirror-publis
 Get the latest 3 major versions of multiple packages:
 
 ```bash
-registry-mirror-scope \
+registry-mirror-discover \
   --packages aws,gcp,azure-native,kubernetes,random \
   --minor-count 1 \
   --major-count 3 | \
@@ -62,7 +66,7 @@ registry-mirror-scope \
 Or filter by semver range:
 
 ```bash
-registry-mirror-scope --packages aws --versions ">=6.0.0" | registry-mirror-publish
+registry-mirror-discover --packages aws --versions ">=6.0.0" | registry-mirror-publish
 ```
 
 ### Preview with dry-run
@@ -70,7 +74,7 @@ registry-mirror-scope --packages aws --versions ">=6.0.0" | registry-mirror-publ
 See what would be published without actually publishing:
 
 ```bash
-registry-mirror-scope --packages aws --minor-count 1 --major-count 2 | \
+registry-mirror-discover --packages aws --minor-count 1 --major-count 2 | \
   registry-mirror-publish --dry-run
 ```
 
@@ -79,32 +83,34 @@ registry-mirror-scope --packages aws --minor-count 1 --major-count 2 | \
 Review and approve each version before publishing:
 
 ```bash
-registry-mirror-scope --packages aws,random --major-count 1 | \
+registry-mirror-discover --packages aws,random --major-count 1 | \
   registry-mirror-publish --attended
 ```
 
-### Extract historical versions
+### Generate versioned docs
 
-Use `dig` to extract artifacts for historical versions. This produces schema, docs, and metadata files that can be used to build versioned documentation:
+Use discover to get schema URLs for building versioned documentation:
 
 ```bash
-registry-mirror-scope --packages aws --minor-count 1 --major-count 3 | \
-  registry-mirror-dig --output ./versioned-docs
-```
+registry-mirror-discover \
+  --packages aws,gcp,azure-native,kubernetes \
+  --minor-count 1 \
+  --major-count 3 | while read pkg; do
 
-Output structure:
-```
-versioned-docs/
-  aws/
-    7.0.0/
-      schema.json
-      _index.md
-      aws.yaml
-    6.50.0/
-      ...
-```
+  name=$(echo "$pkg" | jq -r .name)
+  version=$(echo "$pkg" | jq -r .version)
+  schema_url=$(echo "$pkg" | jq -r .schema_url)
 
-Use `--skip-existing` for incremental updates when new versions are released.
+  mkdir -p "versioned-docs/$name/$version"
+  curl -sL "$schema_url" > "versioned-docs/$name/$version/schema.json"
+
+  resourcedocsgen docs \
+    --schemaFile "versioned-docs/$name/$version/schema.json" \
+    --version "$version" \
+    --docsOutDir "content/registry/packages/$name/$version/api-docs" \
+    --packageTreeJSONOutDir "static/registry/packages/navs/$name/$version"
+done
+```
 
 ### CI: publish on registry update
 
@@ -134,7 +140,7 @@ jobs:
           PULUMI_API_URL: https://api.your-instance.com
         run: |
           for file in $(git diff --name-only HEAD~1 'themes/default/data/registry/packages/*.yaml'); do
-            registry-mirror-scope --packages "$(basename "$file" .yaml)" --minor-count 1
+            registry-mirror-discover --packages "$(basename "$file" .yaml)" --minor-count 1
           done | registry-mirror-publish
 ```
 
@@ -189,9 +195,8 @@ prek install
 make build
 
 # Or go install
-go install github.com/pulumi/registry-mirror-tools/cmd/registry-mirror-scope@latest
+go install github.com/pulumi/registry-mirror-tools/cmd/registry-mirror-discover@latest
 go install github.com/pulumi/registry-mirror-tools/cmd/registry-mirror-publish@latest
-go install github.com/pulumi/registry-mirror-tools/cmd/registry-mirror-dig@latest
 ```
 
 ### Environment variables
@@ -206,9 +211,9 @@ export CONSOLE_ORG=my-org                 # Optional: org slug for console URLs 
 
 ## Reference
 
-### registry-mirror-scope
+### registry-mirror-discover
 
-Enumerates package versions from registry git history.
+Discovers package versions from registry git history and resolves schema URLs.
 
 | Flag | Description |
 |------|-------------|
@@ -216,11 +221,15 @@ Enumerates package versions from registry git history.
 | `--versions` | Semver range filter (`>=4.0.0`, `^5.0.0`, `6.x`) |
 | `--minor-count N` | Keep N latest minors per major (latest patch each) |
 | `--major-count N` | Limit to N most recent majors |
-| `--format` | Output format: `lines` (default) or `json` |
+| `--format` | Output format: `ndjson` (default) or `json-array` |
+
+Input modes:
+- Package names via flags (discovers versions and resolves URLs)
+- Package specs from stdin (resolves URLs only)
 
 ### registry-mirror-publish
 
-Publishes packages to the registry API (performs dig internally).
+Publishes packages to the registry API.
 
 | Flag | Description |
 |------|-------------|
@@ -231,15 +240,7 @@ Publishes packages to the registry API (performs dig internally).
 | `--no-resolve-deps` | Fail instead of auto-resolving dependencies |
 | `--max-retries` | Retries for transient errors (default: 3) |
 
-### registry-mirror-dig
-
-Extracts artifacts (schema, docs, metadata) for historical versions via git archaeology.
-
-| Flag | Description |
-|------|-------------|
-| `--output` | Output directory for artifacts |
-| `--skip-existing` | Skip packages already in output |
-| `--attended` | Interactive confirmation prompt |
+Input: NDJSON from discover (must include `schema_url` and `docs_url`)
 
 ### Package spec format
 
