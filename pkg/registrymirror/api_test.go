@@ -20,13 +20,6 @@ func TestNewAPIClient(t *testing.T) {
 	}
 }
 
-func TestNewAPIClientDefaultURL(t *testing.T) {
-	client := NewAPIClient("", "test-token")
-	if client.baseURL != "https://api.pulumi.com" {
-		t.Errorf("baseURL = %q, want default", client.baseURL)
-	}
-}
-
 func TestAPIClientCheckVersionExists(t *testing.T) {
 	httpClient := rmtesting.NewFakeHTTPClient()
 	client := NewAPIClientWithHTTPClient("https://api.example.com", "token", httpClient)

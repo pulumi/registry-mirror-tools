@@ -209,9 +209,9 @@ go install github.com/pulumi/registry-mirror-tools/cmd/registry-mirror-publish@l
 ### Environment variables
 
 ```bash
-export GITHUB_TOKEN=ghp_...               # Recommended: for fetching schemas
+export PULUMI_API_URL=https://api.example.com  # Required: API base URL (no trailing slash or /api)
 export PULUMI_ACCESS_TOKEN=pul-...        # Required: for publishing
-export PULUMI_API_URL=https://api...      # Optional: defaults to api.pulumi.com
+export GITHUB_TOKEN=ghp_...               # Recommended: for fetching schemas
 export CONSOLE_ORG=my-org                 # Optional: org slug for console URLs
 ```
 
@@ -235,12 +235,7 @@ The token is used by `registry-mirror-publish` to call the registry API endpoint
 
 The GitHub token is used to fetch schemas and docs from `raw.githubusercontent.com`. It is optional but recommended.
 
-Without a token, GitHub's rate limit is 60 requests per hour per IP address. With a token, the limit increases to 5,000 requests per hour. For bulk operations, you will likely hit the unauthenticated limit.
-
-To work without a GitHub token:
-- Limit concurrency: `--concurrency 1`
-- Process fewer packages per run
-- Space out runs to stay under 60 requests/hour
+Without a token, GitHub's rate limit is 60 requests per hour per IP address. With a token, the limit increases to 5,000 requests per hour. Each package requires multiple fetches (schema, docs), so without a token you should limit yourself to one-off fixes rather than bulk operations.
 
 To create a token, go to [GitHub Settings > Developer settings > Personal access tokens](https://github.com/settings/tokens). No special scopes are required for reading public repositories.
 
@@ -272,7 +267,7 @@ Publishes packages to the registry API.
 
 | Flag | Description |
 |------|-------------|
-| `--api-url` | Registry API URL (default: api.pulumi.com) |
+| `--api-url` | Registry API URL (required, no default) |
 | `--dry-run` | Show what would be published |
 | `--attended` | Interactive confirmation prompt |
 | `--concurrency` | Parallel workers (default: 4) |

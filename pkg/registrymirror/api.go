@@ -35,9 +35,6 @@ func (c *APIClient) WithLogWriter(w io.Writer) *APIClient {
 }
 
 func NewAPIClient(baseURL, token string) *APIClient {
-	if baseURL == "" {
-		baseURL = "https://api.pulumi.com"
-	}
 	return &APIClient{
 		baseURL: baseURL,
 		token:   token,
@@ -48,9 +45,6 @@ func NewAPIClient(baseURL, token string) *APIClient {
 }
 
 func NewAPIClientWithHTTPClient(baseURL, token string, client HTTPClient) *APIClient {
-	if baseURL == "" {
-		baseURL = "https://api.pulumi.com"
-	}
 	return &APIClient{
 		baseURL:    baseURL,
 		token:      token,

@@ -63,6 +63,9 @@ Output: JSON lines to stdout (one per package)`,
   registry-mirror-discover --packages random --minor-count 1 | \
     registry-mirror-publish --attended`,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if apiURL == "" {
+				return fmt.Errorf("--api-url or PULUMI_API_URL is required (no default to prevent accidental production publishes)")
+			}
 			if token == "" && !dryRun {
 				return fmt.Errorf("--token or PULUMI_ACCESS_TOKEN is required")
 			}
@@ -214,7 +217,7 @@ Output: JSON lines to stdout (one per package)`,
 		},
 	}
 
-	cmd.Flags().StringVar(&apiURL, "api-url", envOr("PULUMI_API_URL", "https://api.pulumi.com"), "Registry API URL")
+	cmd.Flags().StringVar(&apiURL, "api-url", os.Getenv("PULUMI_API_URL"), "Registry API URL (required)")
 	cmd.Flags().StringVar(&token, "token", os.Getenv("PULUMI_ACCESS_TOKEN"), "API token")
 	cmd.Flags().StringVar(&githubToken, "github-token", os.Getenv("GITHUB_TOKEN"), "GitHub token for rate limits")
 	cmd.Flags().BoolVar(&noResolveDeps, "no-resolve-deps", false, "Fail instead of auto-resolving dependencies")
@@ -325,13 +328,6 @@ func countRemaining(specs []registrymirror.PackageSpec, pkgKey string) int {
 
 func readSpecs() ([]registrymirror.PackageSpec, error) {
 	return registrymirror.ParseSpecsFromReader(os.Stdin)
-}
-
-func envOr(key, fallback string) string {
-	if v := os.Getenv(key); v != "" {
-		return v
-	}
-	return fallback
 }
 
 func flushTTYInput(f *os.File) {
