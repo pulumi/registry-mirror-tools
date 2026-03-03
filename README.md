@@ -1,14 +1,114 @@
 # Registry Mirror Tools
 
-Tools for publishing Pulumi provider packages.
+Tools for publishing Pulumi provider packages to a registry mirror.
+
+## Tools
+
+Three commands that work together via pipes:
+
+- `registry-mirror-scope` - discovers package versions from the [pulumi/registry](https://github.com/pulumi/registry) git history
+- `registry-mirror-publish` - publishes packages to a registry API
+- `registry-mirror-dig` - extracts artifacts (schema, docs, metadata) to disk for historical versions
+
+Typical flow: `scope` outputs package specs, `publish` or `dig` reads them from stdin.
 
 ![Attended mode publishing](assets/publish-attended-mode.png)
 
 ## Examples
 
+All examples assume these environment variables are set:
+
+```bash
+export REGISTRY_REPO=/path/to/registry
+export GITHUB_TOKEN=ghp_xxx
+export PULUMI_ACCESS_TOKEN=pul-xxx
+export PULUMI_API_URL=https://api.your-instance.com
+```
+
+### Publish a specific version
+
+The simplest case: publish a single package version. The format is `source/publisher/name@version`:
+
+```bash
+echo "pulumi/pulumi/aws@6.50.0" | registry-mirror-publish
+```
+
+### Discover versions with scope
+
+Use `scope` to find versions from the registry repo's git history. Here we get the latest version of the `random` package (`--minor-count 1` means one version per major):
+
+```bash
+registry-mirror-scope --packages random --minor-count 1
+```
+
+Pipe to `publish`:
+
+```bash
+registry-mirror-scope --packages random --minor-count 1 | registry-mirror-publish
+```
+
+### Filter versions
+
+Get the latest 3 major versions of multiple packages:
+
+```bash
+registry-mirror-scope \
+  --packages aws,gcp,azure-native,kubernetes,random \
+  --minor-count 1 \
+  --major-count 3 | \
+  registry-mirror-publish
+```
+
+Or filter by semver range:
+
+```bash
+registry-mirror-scope --packages aws --versions ">=6.0.0" | registry-mirror-publish
+```
+
+### Preview with dry-run
+
+See what would be published without actually publishing:
+
+```bash
+registry-mirror-scope --packages aws --minor-count 1 --major-count 2 | \
+  registry-mirror-publish --dry-run
+```
+
+### Interactive mode
+
+Review and approve each version before publishing:
+
+```bash
+registry-mirror-scope --packages aws,random --major-count 1 | \
+  registry-mirror-publish --attended
+```
+
+### Extract historical versions
+
+Use `dig` to extract artifacts for historical versions. This produces schema, docs, and metadata files that can be used to build versioned documentation:
+
+```bash
+registry-mirror-scope --packages aws --minor-count 1 --major-count 3 | \
+  registry-mirror-dig --output ./versioned-docs
+```
+
+Output structure:
+```
+versioned-docs/
+  aws/
+    7.0.0/
+      schema.json
+      _index.md
+      aws.yaml
+    6.50.0/
+      ...
+```
+
+Use `--skip-existing` for incremental updates when new versions are released.
+
 ### CI: publish on registry update
 
-Publish new versions when the pulumi/registry repo is updated:
+Publish new versions when the pulumi/registry repo is updated. This workflow detects which packages changed and publishes their latest versions:
 
 ```yaml
 name: Publish to mirror
@@ -36,79 +136,6 @@ jobs:
           for file in $(git diff --name-only HEAD~1 'themes/default/data/registry/packages/*.yaml'); do
             registry-mirror-scope --packages "$(basename "$file" .yaml)" --minor-count 1
           done | registry-mirror-publish
-```
-
-### Backfill a mirror
-
-Populate a new mirror with recent versions of key packages:
-
-```bash
-export REGISTRY_REPO=/path/to/registry
-export GITHUB_TOKEN=ghp_xxx
-export PULUMI_ACCESS_TOKEN=pul-xxx
-export PULUMI_API_URL=https://api.your-instance.com
-
-registry-mirror-scope \
-  --packages aws,gcp,azure-native,kubernetes,random \
-  --minor-count 1 \
-  --major-count 3 | \
-  registry-mirror-publish
-```
-
-### Publish specific versions
-
-```bash
-export REGISTRY_REPO=/path/to/registry
-export GITHUB_TOKEN=ghp_xxx
-export PULUMI_ACCESS_TOKEN=pul-xxx
-export PULUMI_API_URL=https://api.your-instance.com
-
-echo "pulumi/pulumi/aws@6.50.0" | registry-mirror-publish
-```
-
-```bash
-export REGISTRY_REPO=/path/to/registry
-export GITHUB_TOKEN=ghp_xxx
-export PULUMI_ACCESS_TOKEN=pul-xxx
-export PULUMI_API_URL=https://api.your-instance.com
-
-cat <<EOF | registry-mirror-publish
-pulumi/pulumi/aws@6.50.0
-pulumi/pulumi/aws@6.49.0
-pulumi/pulumi/random@4.15.0
-EOF
-```
-
-### Preview before publishing
-
-```bash
-export REGISTRY_REPO=/path/to/registry
-
-registry-mirror-scope --packages aws --minor-count 1 --major-count 2 | \
-  registry-mirror-publish --dry-run
-```
-
-### Interactive mode
-
-```bash
-export REGISTRY_REPO=/path/to/registry
-export GITHUB_TOKEN=ghp_xxx
-export PULUMI_ACCESS_TOKEN=pul-xxx
-
-registry-mirror-scope --packages aws,random --major-count 1 | \
-  registry-mirror-publish --attended
-```
-
-### Inspect artifacts
-
-```bash
-export REGISTRY_REPO=/path/to/registry
-export GITHUB_TOKEN=ghp_xxx
-
-registry-mirror-scope --packages random --versions ">=4.15.0" | \
-  registry-mirror-dig --output /tmp/artifacts
-
-ls /tmp/artifacts/random/4.15.0/
 ```
 
 ## Development
@@ -206,7 +233,7 @@ Publishes packages to the registry API (performs dig internally).
 
 ### registry-mirror-dig
 
-Extracts artifacts via git archaeology (use when you need to inspect before publishing).
+Extracts artifacts (schema, docs, metadata) for historical versions via git archaeology.
 
 | Flag | Description |
 |------|-------------|
