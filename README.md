@@ -9,20 +9,15 @@ Two commands that work together via pipes:
 - `registry-mirror-discover` - discovers package versions and resolves schema URLs from the [pulumi/registry](https://github.com/pulumi/registry) git history
 - `registry-mirror-publish` - publishes packages to a registry API
 
+These tools complement [resourcedocsgen](https://github.com/pulumi/registry/tree/main/tools/resourcedocsgen), which generates API documentation from provider schemas. See the [versioned docs example](#generate-versioned-docs) for how they work together.
+
 Typical flow: `discover` outputs package specs with URLs, `publish` reads them from stdin and uploads to the API.
 
 ![Attended mode publishing](assets/publish-attended-mode.png)
 
 ## Examples
 
-All examples assume these environment variables are set:
-
-```bash
-export REGISTRY_REPO=/path/to/registry
-export GITHUB_TOKEN=ghp_xxx
-export PULUMI_ACCESS_TOKEN=pul-xxx
-export PULUMI_API_URL=https://api.your-instance.com
-```
+All examples assume [environment variables](#environment-variables) are set.
 
 ### Publish a specific version
 
