@@ -154,7 +154,7 @@ func confirmSpecs(specs []registrymirror.PackageSpec, action string) bool {
 	if err != nil {
 		return false
 	}
-	defer tty.Close()
+	defer func() { _ = tty.Close() }()
 
 	reader := bufio.NewReader(tty)
 	response, err := reader.ReadString('\n')

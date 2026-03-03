@@ -161,7 +161,7 @@ func (d *Digger) digOne(spec PackageSpec) DigResult {
 	if installConfigURL != "" {
 		if content, err := d.fetcher.FetchDocs(installConfigURL); err == nil {
 			contentWithFrontmatter := addFrontmatter(content, installConfigURL)
-			os.WriteFile(filepath.Join(pkgDir, "installation-configuration.md"), []byte(contentWithFrontmatter), 0644)
+			_ = os.WriteFile(filepath.Join(pkgDir, "installation-configuration.md"), []byte(contentWithFrontmatter), 0644)
 		}
 	}
 

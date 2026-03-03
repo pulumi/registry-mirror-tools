@@ -66,7 +66,7 @@ func run(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return fmt.Errorf("failed to initialize: %w", err)
 	}
-	defer builder.Close()
+	defer func() { _ = builder.Close() }()
 
 	var pkgList []string
 	if packages != "" {

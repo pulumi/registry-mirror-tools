@@ -22,7 +22,7 @@ func (c *APIClient) logAPI(format string, args ...interface{}) {
 	if w == nil {
 		w = os.Stderr
 	}
-	fmt.Fprintf(w, ColorGray+"[api] "+format+ColorReset+"\n", args...)
+	_, _ = fmt.Fprintf(w, ColorGray+"[api] "+format+ColorReset+"\n", args...)
 }
 
 func (c *APIClient) WithLogWriter(w io.Writer) *APIClient {
@@ -74,7 +74,7 @@ func (c *APIClient) CheckVersionExists(source, publisher, name, version string) 
 	if err != nil {
 		return false, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode == http.StatusOK {
 		return true, nil
@@ -127,7 +127,7 @@ func (c *APIClient) StartPublish(source, publisher, name, version string, publis
 		c.logAPI("-> error: %v", err)
 		return nil, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	respBody, _ := io.ReadAll(resp.Body)
 	c.logAPI("-> %d", resp.StatusCode)
@@ -168,7 +168,7 @@ func (c *APIClient) UploadArtifactNamed(presignedURL string, data []byte, name s
 		c.logAPI("-> error: %v", err)
 		return err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	c.logAPI("-> %d", resp.StatusCode)
 
@@ -201,7 +201,7 @@ func (c *APIClient) CompletePublish(source, publisher, name, version, operationI
 		c.logAPI("-> error: %v", err)
 		return err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	c.logAPI("-> %d", resp.StatusCode)
 
@@ -243,7 +243,7 @@ func (c *APIClient) ListPublishedVersions(source, publisher, name string) ([]str
 		}
 
 		body, _ := io.ReadAll(resp.Body)
-		resp.Body.Close()
+		_ = resp.Body.Close()
 
 		c.logAPI("-> %d", resp.StatusCode)
 

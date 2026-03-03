@@ -171,7 +171,9 @@ func TestDiggerVersionNotFound(t *testing.T) {
 	manifestData, _ := os.ReadFile(manifestPath)
 
 	var manifest Manifest
-	json.Unmarshal(manifestData, &manifest)
+	if err := json.Unmarshal(manifestData, &manifest); err != nil {
+		t.Fatalf("Failed to unmarshal manifest: %v", err)
+	}
 
 	if len(manifest.Packages) != 1 {
 		t.Fatalf("Expected 1 package in manifest")
@@ -211,7 +213,9 @@ func TestDiggerPublisherMismatch(t *testing.T) {
 	manifestData, _ := os.ReadFile(manifestPath)
 
 	var manifest Manifest
-	json.Unmarshal(manifestData, &manifest)
+	if err := json.Unmarshal(manifestData, &manifest); err != nil {
+		t.Fatalf("Failed to unmarshal manifest: %v", err)
+	}
 
 	if manifest.Packages[0].Status != "failed" {
 		t.Errorf("Package status = %q, want %q for publisher mismatch", manifest.Packages[0].Status, "failed")
@@ -299,7 +303,9 @@ func TestDiggerComponentDocs(t *testing.T) {
 	manifestData, _ := os.ReadFile(manifestPath)
 
 	var manifest Manifest
-	json.Unmarshal(manifestData, &manifest)
+	if err := json.Unmarshal(manifestData, &manifest); err != nil {
+		t.Fatalf("Failed to unmarshal manifest: %v", err)
+	}
 
 	if manifest.Packages[0].Status != "ok" {
 		t.Errorf("Component package status = %q, want %q", manifest.Packages[0].Status, "ok")

@@ -203,10 +203,7 @@ Output: JSON lines to stdout (one per package)`,
 					switch result.Status {
 					case "published":
 						published++
-						url := result.ConsoleURL
-						if strings.Contains(url, "$ORG") {
-							url = strings.Replace(url, "$ORG", colors.Colored(registrymirror.ColorYellow, "$ORG"), 1)
-						}
+						url := strings.Replace(result.ConsoleURL, "$ORG", colors.Colored(registrymirror.ColorYellow, "$ORG"), 1)
 						statusMsg = colors.Colored(registrymirror.ColorGreen, "Published: ") + url
 					case "dry_run":
 						published++
@@ -263,16 +260,15 @@ func confirmInteractive(specs []registrymirror.PackageSpec) ([]registrymirror.Pa
 	if err != nil {
 		return nil, fmt.Errorf("cannot open /dev/tty for interactive mode: %w", err)
 	}
-	defer tty.Close()
+	defer func() { _ = tty.Close() }()
 
-	// Flush any buffered input (e.g., keystrokes during the checking phase)
 	flushTTYInput(tty)
 
 	return confirmWithReader(specs, bufio.NewReader(tty), os.Stderr)
 }
 
 func confirmWithReader(specs []registrymirror.PackageSpec, reader *bufio.Reader, w io.Writer) ([]registrymirror.PackageSpec, error) {
-	fmt.Fprintf(w, "\n%d package versions to review.\n[Y]es, [p]ackage (all versions), [s]kip, [a]ll remaining, [n]o/quit\n\n", len(specs))
+	_, _ = fmt.Fprintf(w, "\n%d package versions to review.\n[Y]es, [p]ackage (all versions), [s]kip, [a]ll remaining, [n]o/quit\n\n", len(specs))
 
 	pkgVersionCounts := make(map[string]int)
 	for _, spec := range specs {
@@ -300,7 +296,7 @@ func confirmWithReader(specs []registrymirror.PackageSpec, reader *bufio.Reader,
 		}
 
 		for {
-			fmt.Fprintf(w, "%s %s%s %s: ",
+			_, _ = fmt.Fprintf(w, "%s %s%s %s: ",
 				colors.Colored(registrymirror.ColorCyan, fmt.Sprintf("[%d/%d]", i+1, len(specs))),
 				spec.String(),
 				versionInfo,
@@ -314,24 +310,24 @@ func confirmWithReader(specs []registrymirror.PackageSpec, reader *bufio.Reader,
 
 			switch response {
 			case "", "y":
-				fmt.Fprintln(w, colors.Colored(registrymirror.ColorGreen, "added"))
+				_, _ = fmt.Fprintln(w, colors.Colored(registrymirror.ColorGreen, "added"))
 				approved = append(approved, spec)
 			case "p":
 				approvedPackages[pkgKey] = true
 				approved = append(approved, spec)
 				remaining := countRemaining(specs[i+1:], pkgKey)
-				fmt.Fprintf(w, "%s (+%d more versions)\n", colors.Colored(registrymirror.ColorGreen, "added"), remaining)
+				_, _ = fmt.Fprintf(w, "%s (+%d more versions)\n", colors.Colored(registrymirror.ColorGreen, "added"), remaining)
 			case "s":
-				fmt.Fprintln(w, colors.Colored(registrymirror.ColorYellow, "skip"))
+				_, _ = fmt.Fprintln(w, colors.Colored(registrymirror.ColorYellow, "skip"))
 			case "a":
 				approveAll = true
 				approved = append(approved, spec)
-				fmt.Fprintf(w, "%s (+%d remaining)\n", colors.Colored(registrymirror.ColorGreen, "added"), len(specs)-i-1)
+				_, _ = fmt.Fprintf(w, "%s (+%d remaining)\n", colors.Colored(registrymirror.ColorGreen, "added"), len(specs)-i-1)
 			case "n", "q":
-				fmt.Fprintln(w, colors.Colored(registrymirror.ColorYellow, "quit"))
+				_, _ = fmt.Fprintln(w, colors.Colored(registrymirror.ColorYellow, "quit"))
 				return nil, nil
 			default:
-				fmt.Fprintf(w, "unknown %q, try again\n", response)
+				_, _ = fmt.Fprintf(w, "unknown %q, try again\n", response)
 				continue
 			}
 			break
@@ -404,7 +400,7 @@ func confirmFromTTY() bool {
 	if err != nil {
 		return false
 	}
-	defer tty.Close()
+	defer func() { _ = tty.Close() }()
 	flushTTYInput(tty)
 
 	reader := bufio.NewReader(tty)
