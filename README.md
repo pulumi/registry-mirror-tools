@@ -20,12 +20,17 @@ Typical flow: `discover` outputs package specs with URLs, `publish` reads them f
 All examples assume [environment variables](#environment-variables) are set and you have a local clone of the registry:
 
 ```bash
-git clone --filter=blob:none --sparse https://github.com/pulumi/registry.git --branch master
+git clone https://github.com/pulumi/registry.git --branch master
+cd registry
+```
+
+For a smaller clone (~200MB vs ~1GB), use sparse checkout to fetch only the files discover needs:
+
+```bash
+git clone --sparse https://github.com/pulumi/registry.git --branch master
 cd registry
 git sparse-checkout set themes/default/data/registry/packages tools/resourcedocsgen/pkg/publishers
 ```
-
-This creates a ~22MB partial clone. Blobs are fetched on demand as discover reads history.
 
 ### Publish a specific version
 
