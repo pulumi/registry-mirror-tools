@@ -42,7 +42,7 @@ func main() {
 	githubToken := os.Getenv("GITHUB_TOKEN")
 
 	cmd := &cobra.Command{
-		Use:   "registry-mirror-publish",
+		Use:   "registry-mirror-publish <registry-repo>",
 		Short: "Publish packages to the registry API",
 		Long: `Publish packages to the registry API.
 
@@ -53,22 +53,25 @@ The input MUST include schema_url and docs_url. Use registry-mirror-discover to 
 
 Output: JSON lines to stdout (one per package)`,
 		Example: `  # Pipeline from discover
-  registry-mirror-discover --packages aws,random --minor-count 1 | \
-    registry-mirror-publish
+  registry-mirror-discover /path/to/registry --packages aws,random --minor-count 1 | \
+    registry-mirror-publish /path/to/registry
 
   # Single package with dry run
-  registry-mirror-discover --packages aws --minor-count 1 | \
-    registry-mirror-publish --dry-run
+  registry-mirror-discover /path/to/registry --packages aws --minor-count 1 | \
+    registry-mirror-publish /path/to/registry --dry-run
 
   # Interactive mode
-  registry-mirror-discover --packages random --minor-count 1 | \
-    registry-mirror-publish --attended`,
+  registry-mirror-discover /path/to/registry --packages random --minor-count 1 | \
+    registry-mirror-publish /path/to/registry --attended`,
+		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			registryRepo := args[0]
+
 			if apiURL == "" {
-				return fmt.Errorf("--api-url or PULUMI_API_URL is required (no default to prevent accidental production publishes)")
+				return fmt.Errorf("PULUMI_API_URL is required (no default to prevent accidental production publishes)")
 			}
 			if token == "" && !dryRun {
-				return fmt.Errorf("--token or PULUMI_ACCESS_TOKEN is required")
+				return fmt.Errorf("PULUMI_ACCESS_TOKEN is required (or use --dry-run)")
 			}
 
 			specs, err := readSpecs()
@@ -158,6 +161,7 @@ Output: JSON lines to stdout (one per package)`,
 				APIURL:                 apiURL,
 				Token:                  token,
 				GithubToken:            githubToken,
+				RegistryRepoPath:       registryRepo,
 				NoResolveDeps:          noResolveDeps,
 				MaxDependencyDepth:     maxDependencyDepth,
 				MaxRetries:             maxRetries,

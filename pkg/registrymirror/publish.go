@@ -13,6 +13,7 @@ import (
 type Publisher struct {
 	fetcher                *Fetcher
 	api                    *APIClient
+	arch                   *GitArchaeologist
 	config                 PublishConfig
 	mu                     sync.Mutex
 	inFlight               map[string]bool
@@ -24,6 +25,7 @@ type PublishConfig struct {
 	APIURL             string
 	Token              string
 	GithubToken        string
+	RegistryRepoPath   string
 	NoResolveDeps      bool
 	MaxDependencyDepth int
 	MaxRetries         int
@@ -59,9 +61,15 @@ func NewPublisher(cfg PublishConfig) *Publisher {
 		cache = NewAPIPublishedVersionsCache(api)
 	}
 
+	var arch *GitArchaeologist
+	if cfg.RegistryRepoPath != "" {
+		arch, _ = NewGitArchaeologistWithError(cfg.RegistryRepoPath)
+	}
+
 	return &Publisher{
 		fetcher:                fetcher,
 		api:                    api,
+		arch:                   arch,
 		config:                 cfg,
 		inFlight:               make(map[string]bool),
 		publishedThisSession:   make(map[string]bool),
@@ -373,10 +381,25 @@ func (p *Publisher) fetchDocs(spec PackageSpec) (string, string, error) {
 	}
 
 	content, err := p.fetcher.FetchDocs(spec.DocsURL)
-	if err != nil {
+	if err == nil {
+		return content, spec.DocsURL, nil
+	}
+
+	if p.arch == nil {
 		return "", spec.DocsURL, err
 	}
-	return content, spec.DocsURL, nil
+
+	commit, findErr := p.arch.FindVersionCommit(spec.Name, spec.Version)
+	if findErr != nil {
+		return "", spec.DocsURL, fmt.Errorf("%w (fallback failed: %v)", err, findErr)
+	}
+
+	registryDocs, archErr := p.arch.GetDocsAtCommit(commit, spec.Name)
+	if archErr != nil {
+		return "", spec.DocsURL, fmt.Errorf("%w (fallback failed: %v)", err, archErr)
+	}
+
+	return registryDocs, fmt.Sprintf("registry:%s@%s", spec.Name, commit[:7]), nil
 }
 
 type UploadParams struct {
