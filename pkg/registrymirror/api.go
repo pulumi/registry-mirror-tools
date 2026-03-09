@@ -103,7 +103,7 @@ func (c *APIClient) StartPublish(source, publisher, name, version string, publis
 	reqBody := StartPublishRequest{
 		Version: version,
 	}
-	if publishedAt != nil {
+	if publishedAt != nil && *publishedAt > 0 {
 		ts := time.Unix(*publishedAt, 0).UTC().Format(time.RFC3339)
 		reqBody.PublishedAt = &ts
 	}
