@@ -251,6 +251,46 @@ func TestPublisher_UploadWithRetry_NoRetryOnConflict(t *testing.T) {
 	}
 }
 
+func TestPublisher_PublishWithPublishedAt(t *testing.T) {
+	httpClient := setupPublishTestDeps()
+
+	var capturedBody []byte
+	httpClient.OnFunc("POST", "/api/registry/packages/pulumi/pulumi/testpkg/versions", func(req *http.Request) *http.Response {
+		capturedBody, _ = io.ReadAll(req.Body)
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Body:       stringBody(rmtesting.StartPublishResponseJSON("op-123")),
+		}
+	})
+	httpClient.OnPut("/upload/*", http.StatusOK, nil)
+	httpClient.OnPost("/api/registry/packages/pulumi/pulumi/testpkg/versions/1.0.0/complete", http.StatusOK, nil)
+
+	api := NewAPIClientWithHTTPClient("https://api.example.com", "token", httpClient)
+	fetcher := NewFetcherWithClient(httpClient, "")
+
+	publisher := NewPublisher(PublishConfig{
+		API:     api,
+		Fetcher: fetcher,
+	})
+
+	publishedAt := int64(1700000000)
+	spec := testSpec()
+	spec.PublishedAt = &publishedAt
+
+	results, err := publisher.Publish([]PackageSpec{spec})
+	if err != nil {
+		t.Fatalf("Publish() error = %v", err)
+	}
+
+	if results[0].Status != "published" {
+		t.Errorf("Status = %q, want %q", results[0].Status, "published")
+	}
+
+	if !strings.Contains(string(capturedBody), `"publishedAt":1700000000`) {
+		t.Errorf("Request body does not contain publishedAt: %s", string(capturedBody))
+	}
+}
+
 func TestPublisher_Progress(t *testing.T) {
 	httpClient := setupPublishTestDeps()
 

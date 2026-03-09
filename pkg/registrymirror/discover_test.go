@@ -333,6 +333,12 @@ func TestDiscovererResolveSpec(t *testing.T) {
 	if resolved.SchemaURL == "" {
 		t.Error("ResolveSpec() did not set SchemaURL")
 	}
+
+	if resolved.PublishedAt == nil {
+		t.Error("ResolveSpec() did not set PublishedAt")
+	} else if *resolved.PublishedAt != 1700000000 {
+		t.Errorf("ResolveSpec() PublishedAt = %d, want %d", *resolved.PublishedAt, 1700000000)
+	}
 }
 
 func TestParseSpecsFromReaderNDJSON(t *testing.T) {

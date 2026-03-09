@@ -307,7 +307,11 @@ func (p *Publisher) publishOneWithAPI(spec PackageSpec, depth int, api *APIClien
 		return result
 	}
 
-	err = p.uploadWithRetry(api, spec, schemaBytes, []byte(docsContent), nil, nil)
+	err = p.uploadWithRetry(api, UploadParams{
+		Spec:   spec,
+		Schema: schemaBytes,
+		Docs:   []byte(docsContent),
+	})
 
 	if errors.Is(err, ErrAlreadyPublished) {
 		result.Status = "skipped"
@@ -375,7 +379,14 @@ func (p *Publisher) fetchDocs(spec PackageSpec) (string, string, error) {
 	return content, spec.DocsURL, nil
 }
 
-func (p *Publisher) uploadWithRetry(api *APIClient, spec PackageSpec, schema, docs, installConfig []byte, publishedAt *int64) error {
+type UploadParams struct {
+	Spec          PackageSpec
+	Schema        []byte
+	Docs          []byte
+	InstallConfig []byte
+}
+
+func (p *Publisher) uploadWithRetry(api *APIClient, params UploadParams) error {
 	var lastErr error
 
 	for attempt := 0; attempt < p.config.MaxRetries; attempt++ {
@@ -383,7 +394,7 @@ func (p *Publisher) uploadWithRetry(api *APIClient, spec PackageSpec, schema, do
 			time.Sleep(time.Duration(attempt) * time.Second)
 		}
 
-		err := p.upload(api, spec, schema, docs, installConfig, publishedAt)
+		err := p.upload(api, params)
 		if err == nil {
 			return nil
 		}
@@ -398,22 +409,23 @@ func (p *Publisher) uploadWithRetry(api *APIClient, spec PackageSpec, schema, do
 	return lastErr
 }
 
-func (p *Publisher) upload(api *APIClient, spec PackageSpec, schema, docs, installConfig []byte, publishedAt *int64) error {
-	startResp, err := api.StartPublish(spec.Source, spec.Publisher, spec.Name, spec.Version, publishedAt)
+func (p *Publisher) upload(api *APIClient, params UploadParams) error {
+	spec := params.Spec
+	startResp, err := api.StartPublish(spec.Source, spec.Publisher, spec.Name, spec.Version, spec.PublishedAt)
 	if err != nil {
 		return err
 	}
 
-	if err := api.UploadArtifactNamed(startResp.UploadURLs.Schema, schema, "schema"); err != nil {
+	if err := api.UploadArtifactNamed(startResp.UploadURLs.Schema, params.Schema, "schema"); err != nil {
 		return fmt.Errorf("schema upload: %w", err)
 	}
 
-	if err := api.UploadArtifactNamed(startResp.UploadURLs.Index, docs, "docs"); err != nil {
+	if err := api.UploadArtifactNamed(startResp.UploadURLs.Index, params.Docs, "docs"); err != nil {
 		return fmt.Errorf("docs upload: %w", err)
 	}
 
-	if installConfig != nil && startResp.UploadURLs.InstallationConfiguration != "" {
-		if err := api.UploadArtifactNamed(startResp.UploadURLs.InstallationConfiguration, installConfig, "install-config"); err != nil {
+	if params.InstallConfig != nil && startResp.UploadURLs.InstallationConfiguration != "" {
+		if err := api.UploadArtifactNamed(startResp.UploadURLs.InstallationConfiguration, params.InstallConfig, "install-config"); err != nil {
 			return fmt.Errorf("install config upload: %w", err)
 		}
 	}

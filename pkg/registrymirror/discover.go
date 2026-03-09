@@ -160,9 +160,10 @@ func (d *Discoverer) discoverForPackage(pkgName string, opts DiscoverOptions) ([
 			Version:   version,
 		}
 
-		schemaURL, docsURL := d.resolveURLs(pkgName, version)
+		schemaURL, docsURL, publishedAt := d.resolveURLs(pkgName, version)
 		spec.SchemaURL = schemaURL
 		spec.DocsURL = docsURL
+		spec.PublishedAt = publishedAt
 
 		specs = append(specs, spec)
 	}
@@ -170,15 +171,15 @@ func (d *Discoverer) discoverForPackage(pkgName string, opts DiscoverOptions) ([
 	return specs, nil
 }
 
-func (d *Discoverer) resolveURLs(pkgName, version string) (schemaURL, docsURL string) {
+func (d *Discoverer) resolveURLs(pkgName, version string) (schemaURL, docsURL string, publishedAt *int64) {
 	commit, err := d.arch.FindVersionCommit(pkgName, version)
 	if err != nil {
-		return "", ""
+		return "", "", nil
 	}
 
 	pkgYAML, err := d.arch.GetPackageAtCommit(commit, pkgName)
 	if err != nil {
-		return "", ""
+		return "", "", nil
 	}
 
 	source := "pulumi"
@@ -186,7 +187,7 @@ func (d *Discoverer) resolveURLs(pkgName, version string) (schemaURL, docsURL st
 		source = "opentofu"
 	}
 
-	return BuildSchemaURL(pkgYAML), BuildDocsURL(pkgYAML, source)
+	return BuildSchemaURL(pkgYAML), BuildDocsURL(pkgYAML, source), &pkgYAML.UpdatedOn
 }
 
 func (d *Discoverer) ResolveSpec(spec PackageSpec) (PackageSpec, error) {
@@ -202,6 +203,7 @@ func (d *Discoverer) ResolveSpec(spec PackageSpec) (PackageSpec, error) {
 
 	spec.SchemaURL = BuildSchemaURL(pkgYAML)
 	spec.DocsURL = BuildDocsURL(pkgYAML, spec.Source)
+	spec.PublishedAt = &pkgYAML.UpdatedOn
 	return spec, nil
 }
 

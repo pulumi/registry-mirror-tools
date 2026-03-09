@@ -9,12 +9,13 @@ import (
 )
 
 type PackageSpec struct {
-	Source    string `json:"source"`
-	Publisher string `json:"publisher"`
-	Name      string `json:"name"`
-	Version   string `json:"version"`
-	SchemaURL string `json:"schema_url,omitempty"`
-	DocsURL   string `json:"docs_url,omitempty"`
+	Source      string `json:"source"`
+	Publisher   string `json:"publisher"`
+	Name        string `json:"name"`
+	Version     string `json:"version"`
+	SchemaURL   string `json:"schema_url,omitempty"`
+	DocsURL     string `json:"docs_url,omitempty"`
+	PublishedAt *int64 `json:"published_at,omitempty"`
 }
 
 func ParsePackageSpec(s string) (PackageSpec, error) {
