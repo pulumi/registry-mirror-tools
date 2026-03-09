@@ -304,6 +304,7 @@ func (p *Publisher) publishOneWithAPI(spec PackageSpec, depth int, api *APIClien
 		result.Reason = "docs_fetch_failed: " + err.Error()
 		return result
 	}
+	result.DocsSource = docsTried[len(docsTried)-1]
 
 	if p.config.DryRun {
 		result.Status = "dry_run"

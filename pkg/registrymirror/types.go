@@ -84,6 +84,7 @@ type PublishResult struct {
 	ConsoleURL   string   `json:"console_url,omitempty"`
 	RegistryURL  string   `json:"registry_url,omitempty"`
 	RegistryYAML string   `json:"registry_yaml,omitempty"`
+	DocsSource   string   `json:"docs_source,omitempty"`
 	Reason       string   `json:"reason,omitempty"`
 	ResolvedDeps []string `json:"resolved_deps,omitempty"`
 	Tried        []string `json:"tried,omitempty"`
