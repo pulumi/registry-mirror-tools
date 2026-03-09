@@ -81,8 +81,8 @@ func (c *APIClient) CheckVersionExists(source, publisher, name, version string) 
 }
 
 type StartPublishRequest struct {
-	Version     string `json:"version"`
-	PublishedAt *int64 `json:"publishedAt,omitempty"`
+	Version     string  `json:"version"`
+	PublishedAt *string `json:"publishedAt,omitempty"`
 }
 
 type StartPublishResponse struct {
@@ -101,8 +101,11 @@ func (c *APIClient) StartPublish(source, publisher, name, version string, publis
 		c.baseURL, source, publisher, name)
 
 	reqBody := StartPublishRequest{
-		Version:     version,
-		PublishedAt: publishedAt,
+		Version: version,
+	}
+	if publishedAt != nil {
+		ts := time.Unix(*publishedAt, 0).UTC().Format(time.RFC3339)
+		reqBody.PublishedAt = &ts
 	}
 	body, _ := json.Marshal(reqBody)
 
