@@ -297,11 +297,11 @@ func (p *Publisher) publishOneWithAPI(spec PackageSpec, depth int, api *APIClien
 		}
 	}
 
-	docsContent, docsURL, err := p.fetchDocs(spec)
+	docsContent, docsTried, err := p.fetchDocs(spec)
+	result.Tried = append(result.Tried, docsTried...)
 	if err != nil {
 		result.Status = "failed"
 		result.Reason = "docs_fetch_failed: " + err.Error()
-		result.Tried = append(result.Tried, docsURL)
 		return result
 	}
 
@@ -375,31 +375,34 @@ func (p *Publisher) buildConsoleURL(spec PackageSpec) string {
 		parsed.Scheme, host, org, spec.Source, spec.Publisher, spec.Name, spec.Version)
 }
 
-func (p *Publisher) fetchDocs(spec PackageSpec) (string, string, error) {
+func (p *Publisher) fetchDocs(spec PackageSpec) (string, []string, error) {
 	if spec.DocsURL == "" {
-		return "", "", fmt.Errorf("missing docs_url in spec")
+		return "", nil, fmt.Errorf("missing docs_url in spec")
 	}
+
+	tried := []string{spec.DocsURL}
 
 	content, err := p.fetcher.FetchDocs(spec.DocsURL)
 	if err == nil {
-		return content, spec.DocsURL, nil
+		return content, tried, nil
 	}
 
 	if p.arch == nil {
-		return "", spec.DocsURL, err
+		return "", tried, err
 	}
 
 	commit, findErr := p.arch.FindVersionCommit(spec.Name, spec.Version)
 	if findErr != nil {
-		return "", spec.DocsURL, fmt.Errorf("%w (fallback failed: %v)", err, findErr)
+		return "", tried, fmt.Errorf("%w (fallback failed: %v)", err, findErr)
 	}
 
 	registryDocs, archErr := p.arch.GetDocsAtCommit(commit, spec.Name)
 	if archErr != nil {
-		return "", spec.DocsURL, fmt.Errorf("%w (fallback failed: %v)", err, archErr)
+		return "", tried, fmt.Errorf("%w (fallback failed: %v)", err, archErr)
 	}
 
-	return registryDocs, fmt.Sprintf("registry:%s@%s", spec.Name, commit[:7]), nil
+	fallbackURL := fmt.Sprintf("registry:%s@%s", spec.Name, commit[:7])
+	return registryDocs, append(tried, fallbackURL), nil
 }
 
 type UploadParams struct {
