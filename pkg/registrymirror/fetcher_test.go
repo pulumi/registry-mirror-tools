@@ -323,3 +323,69 @@ func TestFetcherAuthHeaders(t *testing.T) {
 		t.Errorf("FetchDocs() with auth error = %v", err)
 	}
 }
+
+func TestFetcherHead(t *testing.T) {
+	tests := []struct {
+		name          string
+		status        int
+		wantExists    bool
+		wantErr       bool
+		wantRateLimit bool
+	}{
+		{
+			name:       "exists returns true",
+			status:     http.StatusOK,
+			wantExists: true,
+		},
+		{
+			name:       "not found returns false",
+			status:     http.StatusNotFound,
+			wantExists: false,
+		},
+		{
+			name:          "rate limited returns error",
+			status:        http.StatusTooManyRequests,
+			wantExists:    false,
+			wantErr:       true,
+			wantRateLimit: true,
+		},
+		{
+			name:          "forbidden returns rate limit error",
+			status:        http.StatusForbidden,
+			wantExists:    false,
+			wantErr:       true,
+			wantRateLimit: true,
+		},
+		{
+			name:       "server error returns error",
+			status:     http.StatusInternalServerError,
+			wantExists: false,
+			wantErr:    true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			httpClient := rmtesting.NewFakeHTTPClient()
+			httpClient.On("HEAD", "/test", tt.status, nil)
+
+			fetcher := NewFetcherWithClient(httpClient, "")
+
+			exists, err := fetcher.Head("https://example.com/test")
+
+			if exists != tt.wantExists {
+				t.Errorf("Head() exists = %v, want %v", exists, tt.wantExists)
+			}
+
+			if (err != nil) != tt.wantErr {
+				t.Errorf("Head() error = %v, wantErr %v", err, tt.wantErr)
+			}
+
+			if tt.wantRateLimit {
+				if _, ok := err.(*RateLimitError); !ok {
+					t.Errorf("Head() expected RateLimitError, got %T", err)
+				}
+			}
+		})
+	}
+}

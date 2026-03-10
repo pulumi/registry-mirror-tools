@@ -39,7 +39,7 @@ func (g *CLIGitRepo) ListFiles(pattern string) ([]string, error) {
 }
 
 func (g *CLIGitRepo) FileCommits(path string) ([]string, error) {
-	cmd := exec.Command("git", "-C", g.path, "log", "--oneline", "--follow", "--", path)
+	cmd := exec.Command("git", "-C", g.path, "log", "--all", "--oneline", "--follow", "--", path)
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &bytes.Buffer{}

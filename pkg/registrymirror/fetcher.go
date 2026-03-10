@@ -96,6 +96,51 @@ func (f *Fetcher) ExtractBaseProvider(schemaBytes []byte) (*BaseProvider, error)
 	}, nil
 }
 
+type RateLimitError struct {
+	ResetTime time.Time
+}
+
+func (e *RateLimitError) Error() string {
+	return fmt.Sprintf("rate limited until %s", e.ResetTime.Format(time.RFC3339))
+}
+
+func (f *Fetcher) Head(url string) (exists bool, err error) {
+	req, err := http.NewRequest("HEAD", url, nil)
+	if err != nil {
+		return false, err
+	}
+
+	f.addAuthHeaders(req)
+
+	resp, err := f.client.Do(req)
+	if err != nil {
+		return false, fmt.Errorf("request failed: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	switch resp.StatusCode {
+	case http.StatusOK:
+		return true, nil
+	case http.StatusNotFound:
+		return false, nil
+	case http.StatusTooManyRequests, http.StatusForbidden:
+		resetHeader := resp.Header.Get("X-RateLimit-Reset")
+		var resetTime time.Time
+		if resetHeader != "" {
+			var ts int64
+			if _, err := fmt.Sscanf(resetHeader, "%d", &ts); err == nil && ts > 0 {
+				resetTime = time.Unix(ts, 0)
+			}
+		}
+		if resetTime.IsZero() {
+			resetTime = time.Now().Add(60 * time.Second)
+		}
+		return false, &RateLimitError{ResetTime: resetTime}
+	default:
+		return false, fmt.Errorf("unexpected status %d for %s", resp.StatusCode, url)
+	}
+}
+
 func (f *Fetcher) fetch(url string) ([]byte, error) {
 	req, err := http.NewRequest("GET", url, nil)
 	if err != nil {
@@ -111,11 +156,23 @@ func (f *Fetcher) fetch(url string) ([]byte, error) {
 	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode == http.StatusNotFound {
-		return nil, fmt.Errorf("not found: %s", url)
+		return nil, fmt.Errorf("not found: %s (if this URL exists, check GITHUB_TOKEN is set and valid)", url)
+	}
+
+	if resp.StatusCode == http.StatusTooManyRequests {
+		remaining := resp.Header.Get("X-RateLimit-Remaining")
+		resetTime := resp.Header.Get("X-RateLimit-Reset")
+		return nil, fmt.Errorf("rate limited: remaining=%s reset=%s url=%s", remaining, resetTime, url)
+	}
+
+	if resp.StatusCode == http.StatusForbidden {
+		body, _ := io.ReadAll(resp.Body)
+		return nil, fmt.Errorf("forbidden (bad token or no access): %s url=%s", string(body), url)
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("unexpected status %d for %s", resp.StatusCode, url)
+		body, _ := io.ReadAll(resp.Body)
+		return nil, fmt.Errorf("unexpected status %d for %s: %s", resp.StatusCode, url, string(body))
 	}
 
 	return io.ReadAll(resp.Body)
@@ -147,6 +204,16 @@ func BuildSchemaURL(pkg *RegistryPackageYAML) string {
 		}
 		return fmt.Sprintf("https://raw.githubusercontent.com/%s/%s/%s",
 			repoSlug, version, pkg.SchemaFilePath)
+	}
+
+	if pkg.RepoURL != "" && pkg.Name != "" && pkg.Version != "" {
+		repoSlug := strings.TrimPrefix(pkg.RepoURL, "https://github.com/")
+		version := pkg.Version
+		if !strings.HasPrefix(version, "v") {
+			version = "v" + version
+		}
+		return fmt.Sprintf("https://raw.githubusercontent.com/%s/%s/provider/cmd/pulumi-resource-%s/schema.json",
+			repoSlug, version, pkg.Name)
 	}
 
 	return ""

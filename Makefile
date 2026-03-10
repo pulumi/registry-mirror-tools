@@ -1,6 +1,6 @@
 .PHONY: all build clean install test lint format
 
-BINS := registry-mirror-discover registry-mirror-publish
+BINS := registry-mirror-discover registry-mirror-publish registry-upstream-discover
 BINDIR := bin
 
 all: build

@@ -286,8 +286,8 @@ func TestPublisher_PublishWithPublishedAt(t *testing.T) {
 		t.Errorf("Status = %q, want %q", results[0].Status, "published")
 	}
 
-	if !strings.Contains(string(capturedBody), `"publishedAt":1700000000`) {
-		t.Errorf("Request body does not contain publishedAt: %s", string(capturedBody))
+	if !strings.Contains(string(capturedBody), `"publishedAt":"2023-11-14T22:13:20Z"`) {
+		t.Errorf("Request body does not contain publishedAt in ISO format: %s", string(capturedBody))
 	}
 }
 

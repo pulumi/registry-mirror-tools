@@ -262,9 +262,8 @@ func (p *Publisher) publishOneWithAPI(spec PackageSpec, depth int, api *APIClien
 		return result
 	}
 
-	result.Tried = append(result.Tried, spec.SchemaURL)
-
-	schemaBytes, err := p.fetcher.FetchSchema(spec.SchemaURL)
+	schemaBytes, schemaURL, err := p.fetchSchemaWithFallback(spec.SchemaURL)
+	result.Tried = append(result.Tried, schemaURL)
 	if err != nil {
 		result.Status = "failed"
 		result.Reason = "schema_fetch_failed: " + err.Error()
@@ -376,30 +375,52 @@ func (p *Publisher) buildConsoleURL(spec PackageSpec) string {
 		parsed.Scheme, host, org, spec.Source, spec.Publisher, spec.Name, spec.Version)
 }
 
-func (p *Publisher) fetchDocs(spec PackageSpec) (string, []string, error) {
-	if spec.DocsURL == "" {
-		return "", nil, fmt.Errorf("missing docs_url in spec")
+func (p *Publisher) fetchSchemaWithFallback(primaryURL string) ([]byte, string, error) {
+	urls := []string{primaryURL}
+
+	if strings.HasSuffix(primaryURL, "/schema.json") {
+		base := strings.TrimSuffix(primaryURL, "/schema.json")
+		urls = append(urls, base+"/schema.yaml", base+"/schema.yml")
 	}
 
-	tried := []string{spec.DocsURL}
+	var lastErr error
+	for _, url := range urls {
+		data, err := p.fetcher.FetchSchema(url)
+		if err == nil {
+			return data, url, nil
+		}
+		lastErr = err
+	}
 
-	content, err := p.fetcher.FetchDocs(spec.DocsURL)
-	if err == nil {
-		return content, tried, nil
+	return nil, strings.Join(urls, ", "), lastErr
+}
+
+func (p *Publisher) fetchDocs(spec PackageSpec) (string, []string, error) {
+	var tried []string
+
+	if spec.DocsURL != "" {
+		tried = append(tried, spec.DocsURL)
+		content, err := p.fetcher.FetchDocs(spec.DocsURL)
+		if err == nil {
+			return content, tried, nil
+		}
 	}
 
 	if p.arch == nil {
-		return "", tried, err
+		if len(tried) == 0 {
+			return "", nil, fmt.Errorf("missing docs_url in spec and no registry fallback available")
+		}
+		return "", tried, fmt.Errorf("docs fetch failed")
 	}
 
 	commit, findErr := p.arch.FindVersionCommit(spec.Name, spec.Version)
 	if findErr != nil {
-		return "", tried, fmt.Errorf("%w (fallback failed: %v)", err, findErr)
+		return "", tried, fmt.Errorf("registry fallback failed: %v", findErr)
 	}
 
 	registryDocs, archErr := p.arch.GetDocsAtCommit(commit, spec.Name)
 	if archErr != nil {
-		return "", tried, fmt.Errorf("%w (fallback failed: %v)", err, archErr)
+		return "", tried, fmt.Errorf("registry fallback failed: %v", archErr)
 	}
 
 	fallbackURL := fmt.Sprintf("registry:%s@%s", spec.Name, commit[:7])

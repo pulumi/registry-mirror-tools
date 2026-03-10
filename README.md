@@ -4,9 +4,10 @@ Tools for publishing Pulumi provider packages to a registry mirror.
 
 ## Tools
 
-Two commands that work together via pipes:
+Three commands that work together via pipes:
 
-- `registry-mirror-discover` - discovers package versions and resolves schema URLs from the [pulumi/registry](https://github.com/pulumi/registry) git history
+- `registry-mirror-discover` - discovers package versions and resolves schema URLs from the [pulumi/registry](https://github.com/pulumi/registry) git history (including unmerged PR branches)
+- `registry-upstream-discover` - probes GitHub directly for schema files, useful for versions that were never added to the registry
 - `registry-mirror-publish` - publishes packages to a registry API
 
 These tools complement [resourcedocsgen](https://github.com/pulumi/registry/tree/main/tools/resourcedocsgen), which generates API documentation from provider schemas. See the [versioned docs example](#generate-versioned-docs) for how they work together.
@@ -204,6 +205,7 @@ make build
 # Or go install
 go install github.com/pulumi/registry-mirror-tools/cmd/registry-mirror-discover@latest
 go install github.com/pulumi/registry-mirror-tools/cmd/registry-mirror-publish@latest
+go install github.com/pulumi/registry-mirror-tools/cmd/registry-upstream-discover@latest
 ```
 
 ### Environment variables
@@ -260,6 +262,32 @@ Discovers package versions from registry git history and resolves schema URLs.
 Input modes:
 - Package names via flags (discovers versions and resolves URLs)
 - Package specs from stdin (resolves URLs only)
+
+### registry-upstream-discover
+
+```
+registry-upstream-discover [flags]
+```
+
+Probes GitHub repositories directly to find schema files. Unlike `registry-mirror-discover` which uses registry git history, this tool probes GitHub directly. Useful for finding "orphaned" versions that were released but never added to the registry.
+
+| Flag | Description |
+|------|-------------|
+| `--concurrency` | Parallel probes (default: 2) |
+| `--format` | Output format: `ndjson` (default) or `json-array` |
+
+Input: Package specs from stdin (source/publisher/name@version)
+
+Schema URL patterns probed (in order):
+1. `provider/cmd/pulumi-resource-{name}/schema.json`
+2. `provider/cmd/pulumi-resource-{name}/schema.yaml`
+3. `schema.json` (root)
+4. `schema.yaml` (root)
+
+Example:
+```bash
+echo "pulumi/pulumi/aws@6.52.0" | registry-upstream-discover | registry-mirror-publish ./registry
+```
 
 ### registry-mirror-publish
 
