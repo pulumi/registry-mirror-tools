@@ -64,6 +64,15 @@ func TestBuildSchemaURL(t *testing.T) {
 			},
 			want: "",
 		},
+		{
+			name: "strips leading slash from schema_file_path",
+			pkg: &RegistryPackageYAML{
+				RepoURL:        "https://github.com/pulumi/pulumi-azure",
+				SchemaFilePath: "/provider/cmd/pulumi-resource-azure/schema.json",
+				Version:        "4.28.0",
+			},
+			want: "https://raw.githubusercontent.com/pulumi/pulumi-azure/v4.28.0/provider/cmd/pulumi-resource-azure/schema.json",
+		},
 	}
 
 	for _, tt := range tests {

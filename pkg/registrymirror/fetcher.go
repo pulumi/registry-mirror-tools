@@ -202,8 +202,9 @@ func BuildSchemaURL(pkg *RegistryPackageYAML) string {
 		if !strings.HasPrefix(version, "v") {
 			version = "v" + version
 		}
+		schemaPath := strings.TrimPrefix(pkg.SchemaFilePath, "/")
 		return fmt.Sprintf("https://raw.githubusercontent.com/%s/%s/%s",
-			repoSlug, version, pkg.SchemaFilePath)
+			repoSlug, version, schemaPath)
 	}
 
 	if pkg.RepoURL != "" && pkg.Name != "" && pkg.Version != "" {
