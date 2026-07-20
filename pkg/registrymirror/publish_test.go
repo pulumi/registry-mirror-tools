@@ -64,6 +64,56 @@ func TestPublisher_PublishOne_Success(t *testing.T) {
 	}
 }
 
+// TestPublisher_PublishOne_SanitizesDocsBeforeUpload guards the wiring: docs
+// fetched with a malformed Hugo shortcode delimiter must be repaired before they
+// are uploaded to the mirror, so downstream consumers (resourcedocsgen, the
+// pulumi/registry Hugo build) never receive "{{ <" / "{{ %".
+func TestPublisher_PublishOne_SanitizesDocsBeforeUpload(t *testing.T) {
+	httpClient := rmtesting.NewFakeHTTPClient()
+	httpClient.OnGet("/pulumi/pulumi-testpkg/v1.0.0/provider/cmd/pulumi-resource-testpkg/schema.json",
+		[]byte(rmtesting.SampleSchema("testpkg", "1.0.0")))
+	// Upstream docs arrive with malformed delimiters (the megaport failure mode).
+	malformedDocs := "---\ntitle: testpkg Provider\n---\n\n" +
+		"{{ < chooser language \"typescript\" >}}\n" +
+		"{{ % choosable language typescript %}}\n"
+	httpClient.OnGet("/pulumi/pulumi-testpkg/v1.0.0/docs/_index.md", []byte(malformedDocs))
+
+	httpClient.OnPost("/api/registry/packages/pulumi/pulumi/testpkg/versions", http.StatusOK,
+		[]byte(rmtesting.StartPublishResponseJSON("op-123")))
+	httpClient.OnPut("/upload/schema*", http.StatusOK, nil)
+
+	var uploadedDocs []byte
+	httpClient.OnFunc("PUT", "/upload/index*", func(req *http.Request) *http.Response {
+		uploadedDocs, _ = io.ReadAll(req.Body)
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Body:       io.NopCloser(strings.NewReader("")),
+			Header:     make(http.Header),
+		}
+	})
+	httpClient.OnPost("/api/registry/packages/pulumi/pulumi/testpkg/versions/1.0.0/complete", http.StatusOK, nil)
+
+	api := NewAPIClientWithHTTPClient("https://api.example.com", "token", httpClient)
+	fetcher := NewFetcherWithClient(httpClient, "")
+	publisher := NewPublisher(PublishConfig{API: api, Fetcher: fetcher})
+
+	results, err := publisher.Publish([]PackageSpec{testSpec()})
+	if err != nil {
+		t.Fatalf("Publish() error = %v", err)
+	}
+	if results[0].Status != "published" {
+		t.Fatalf("Status = %q, want published (reason: %s)", results[0].Status, results[0].Reason)
+	}
+
+	got := string(uploadedDocs)
+	if strings.Contains(got, "{{ <") || strings.Contains(got, "{{ %") {
+		t.Errorf("uploaded docs still contain malformed delimiters:\n%q", got)
+	}
+	if !strings.Contains(got, "{{< chooser") || !strings.Contains(got, "{{% choosable") {
+		t.Errorf("uploaded docs missing repaired delimiters:\n%q", got)
+	}
+}
+
 func TestPublisher_PublishOne_MissingSchemaURL(t *testing.T) {
 	httpClient := setupPublishTestDeps()
 

@@ -402,7 +402,7 @@ func (p *Publisher) fetchDocs(spec PackageSpec) (string, []string, error) {
 		tried = append(tried, spec.DocsURL)
 		content, err := p.fetcher.FetchDocs(spec.DocsURL)
 		if err == nil {
-			return content, tried, nil
+			return p.sanitizeDocs(spec, content), tried, nil
 		}
 	}
 
@@ -424,7 +424,23 @@ func (p *Publisher) fetchDocs(spec PackageSpec) (string, []string, error) {
 	}
 
 	fallbackURL := fmt.Sprintf("registry:%s@%s", spec.Name, commit[:7])
-	return registryDocs, append(tried, fallbackURL), nil
+	return p.sanitizeDocs(spec, registryDocs), append(tried, fallbackURL), nil
+}
+
+// sanitizeDocs repairs malformed Hugo shortcode delimiters ("{{ <" / "{{ %") in
+// fetched docs before they are published to the mirror. Docs mirrored from
+// registry.opentofu.org occasionally contain these, and a single malformed
+// delimiter fails the entire downstream Hugo build in pulumi/registry. fetchDocs
+// is the one choke point every mirrored doc flows through, so repairing here
+// guarantees well-formed content regardless of which source it came from. A
+// repair is logged so the malformed upstream can still be tracked and fixed.
+func (p *Publisher) sanitizeDocs(spec PackageSpec, content string) string {
+	repaired, n := sanitizeShortcodeDelimiters(content)
+	if n > 0 {
+		fmt.Fprintf(os.Stderr, "%s: repaired %d malformed Hugo shortcode delimiter(s) in docs before publish\n",
+			spec.String(), n)
+	}
+	return repaired
 }
 
 type UploadParams struct {
