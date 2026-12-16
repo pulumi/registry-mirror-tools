@@ -6,7 +6,7 @@ Tools for publishing Pulumi provider packages to a registry mirror.
 
 Three commands that work together via pipes:
 
-- `registry-mirror-discover` - discovers package versions and resolves schema URLs from the [pulumi/registry](https://github.com/pulumi/registry) git history (including unmerged PR branches)
+- `registry-mirror-discover` - discovers package versions and resolves schema URLs from the [pulumi/registry](https://github.com/pulumi/registry) git history (the history of the checked-out commit only)
 - `registry-upstream-discover` - probes GitHub directly for schema files, useful for versions that were never added to the registry
 - `registry-mirror-publish` - publishes packages to a registry API
 

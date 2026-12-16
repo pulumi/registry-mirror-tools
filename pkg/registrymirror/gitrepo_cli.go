@@ -38,8 +38,10 @@ func (g *CLIGitRepo) ListFiles(pattern string) ([]string, error) {
 	return files, nil
 }
 
+// FileCommits returns the commits that changed path, newest first. It searches
+// only the history of the checked-out commit, never other branches or tags.
 func (g *CLIGitRepo) FileCommits(path string) ([]string, error) {
-	cmd := exec.Command("git", "-C", g.path, "log", "--all", "--oneline", "--follow", "--", path)
+	cmd := exec.Command("git", "-C", g.path, "log", "--oneline", "--follow", "HEAD", "--", path)
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &bytes.Buffer{}
