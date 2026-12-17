@@ -143,6 +143,7 @@ func TestFetcher_AuthHeaders(t *testing.T) {
 		{"environment is never read", "https://api.github.com/file", "", "env", ""},
 		{"no token anywhere", "https://github.com/file", "", "", ""},
 		{"other hosts never get the token", "https://example.com/file", "explicit", "env", ""},
+		{"plain http never gets the token", "http://raw.githubusercontent.com/file", "explicit", "env", ""},
 	}
 
 	for _, tt := range tests {

@@ -408,13 +408,17 @@ func (p *Publisher) ensureBaseProvider(base PackageSpec, depth int, api *APIClie
 	}
 
 	dependency := p.publishWithAncestors(resolved, depth+1, api, ancestors, worker)
-	switch dependency.Status {
-	case "failed":
-		return fmt.Sprintf("dependency_failed: %s: %s", key, dependency.Reason)
-	case "published", "dry_run":
+	switch {
+	case dependency.Status == "published" || dependency.Status == "dry_run":
 		result.ResolvedDeps = append(result.ResolvedDeps, key)
+		return ""
+	case dependency.Status == "skipped" && dependency.Reason == "already_published":
+		return ""
+	case dependency.Status == "failed":
+		return fmt.Sprintf("dependency_failed: %s: %s", key, dependency.Reason)
+	default:
+		return fmt.Sprintf("dependency_failed: %s: %s %s", key, dependency.Status, dependency.Reason)
 	}
-	return ""
 }
 
 func (p *Publisher) identifyBaseProvider(base *BaseProvider) (PackageSpec, error) {
@@ -427,7 +431,7 @@ func (p *Publisher) identifyBaseProvider(base *BaseProvider) (PackageSpec, error
 		return PackageSpec{}, fmt.Errorf("cannot look up its publisher in the registry repository: %w", err)
 	}
 
-	return PackageSpec{Source: source, Publisher: publisher, Name: base.Name, Version: base.Version}, nil
+	return PackageSpec{Source: source, Publisher: publisher, Name: base.Name, Version: normalizeVersion(base.Version)}, nil
 }
 
 func (p *Publisher) resolveDependency(spec PackageSpec) (PackageSpec, error) {

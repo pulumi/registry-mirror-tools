@@ -178,6 +178,9 @@ func (f *Fetcher) fetch(url string) ([]byte, error) {
 }
 
 func (f *Fetcher) addAuthHeaders(req *http.Request) {
+	if req.URL.Scheme != "https" {
+		return
+	}
 	host := req.URL.Host
 	if host == "github.com" || host == "api.github.com" || host == "raw.githubusercontent.com" {
 		if f.githubToken != "" {

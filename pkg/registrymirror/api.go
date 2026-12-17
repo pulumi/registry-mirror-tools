@@ -3,9 +3,11 @@ package registrymirror
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	neturl "net/url"
 	"os"
 	"time"
 )
@@ -52,9 +54,12 @@ func NewAPIClientWithHTTPClient(baseURL, token string, client HTTPClient) *APICl
 	}
 }
 
+func (c *APIClient) packageURL(source, publisher, name string) string {
+	return c.baseURL + "/api/registry/packages/" + neturl.PathEscape(source) + "/" + neturl.PathEscape(publisher) + "/" + neturl.PathEscape(name)
+}
+
 func (c *APIClient) CheckVersionExists(source, publisher, name, version string) (bool, error) {
-	url := fmt.Sprintf("%s/api/registry/packages/%s/%s/%s/versions/%s",
-		c.baseURL, source, publisher, name, version)
+	url := c.packageURL(source, publisher, name) + "/versions/" + neturl.PathEscape(version)
 
 	req, err := http.NewRequest("GET", url, nil)
 	if err != nil {
@@ -97,8 +102,7 @@ type UploadURLs struct {
 }
 
 func (c *APIClient) StartPublish(source, publisher, name, version string, publishedAt *int64) (*StartPublishResponse, error) {
-	url := fmt.Sprintf("%s/api/registry/packages/%s/%s/%s/versions",
-		c.baseURL, source, publisher, name)
+	url := c.packageURL(source, publisher, name) + "/versions"
 
 	reqBody := StartPublishRequest{
 		Version: version,
@@ -162,6 +166,11 @@ func (c *APIClient) UploadArtifactNamed(presignedURL string, data []byte, name s
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
+		// A *url.Error carries the presigned URL, signature included, so report only its cause.
+		var urlErr *neturl.Error
+		if errors.As(err, &urlErr) {
+			err = fmt.Errorf("upload %s: %w", name, urlErr.Err)
+		}
 		c.logAPI("-> error: %v", err)
 		return err
 	}
@@ -178,8 +187,7 @@ func (c *APIClient) UploadArtifactNamed(presignedURL string, data []byte, name s
 }
 
 func (c *APIClient) CompletePublish(source, publisher, name, version, operationID string) error {
-	url := fmt.Sprintf("%s/api/registry/packages/%s/%s/%s/versions/%s/complete",
-		c.baseURL, source, publisher, name, version)
+	url := c.packageURL(source, publisher, name) + "/versions/" + neturl.PathEscape(version) + "/complete"
 
 	body, _ := json.Marshal(map[string]string{"operationId": operationID})
 
@@ -219,10 +227,9 @@ func (c *APIClient) ListPublishedVersions(source, publisher, name string) ([]str
 	c.logAPI("GET %s/%s/%s/versions", source, publisher, name)
 
 	for {
-		url := fmt.Sprintf("%s/api/registry/packages/%s/%s/%s/versions",
-			c.baseURL, source, publisher, name)
+		url := c.packageURL(source, publisher, name) + "/versions"
 		if continuationToken != "" {
-			url += "?continuationToken=" + continuationToken
+			url += "?continuationToken=" + neturl.QueryEscape(continuationToken)
 		}
 
 		req, err := http.NewRequest("GET", url, nil)
