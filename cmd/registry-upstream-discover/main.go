@@ -29,7 +29,7 @@ Output: NDJSON (newline-delimited JSON) by default, or JSON array with --format 
   cat versions.txt | registry-upstream-discover --concurrency 4
 
   # Pipe to publish
-  echo "pulumi/pulumi/random@4.16.0" | registry-upstream-discover | registry-mirror-publish --dry-run`,
+  echo "pulumi/pulumi/random@4.16.0" | registry-upstream-discover | registry-mirror-publish /path/to/registry --dry-run`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return newApp().run(opts)
 		},
