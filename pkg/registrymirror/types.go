@@ -91,7 +91,7 @@ type PublishResult struct {
 }
 
 func (p *RegistryPackageYAML) Source() string {
-	if strings.Contains(p.RepoURL, "opentofu") {
+	if strings.Contains(p.RepoURL, "opentofu") || strings.Contains(p.SchemaFileURL, "registry.opentofu.org") {
 		return "opentofu"
 	}
 	return "pulumi"
