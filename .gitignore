@@ -1,1 +1,6 @@
 bin/
+/registry-mirror-publish
+/backfill-*
+/upstream-*
+/retry-*
+/doc/
