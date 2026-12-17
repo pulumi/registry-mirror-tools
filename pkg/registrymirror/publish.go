@@ -21,6 +21,9 @@ type Publisher struct {
 	inFlight               map[string]bool
 	publishedThisSession   map[string]bool
 	dependencyLocks        map[string]*sync.Mutex
+	dependencyLockOwners   map[string]int
+	workersWaitingFor      map[int]string
+	nextWorker             int
 	publishedVersionsCache PublishedVersionsCache
 }
 
@@ -84,6 +87,8 @@ func NewPublisher(cfg PublishConfig) *Publisher {
 		inFlight:               make(map[string]bool),
 		publishedThisSession:   make(map[string]bool),
 		dependencyLocks:        make(map[string]*sync.Mutex),
+		dependencyLockOwners:   make(map[string]int),
+		workersWaitingFor:      make(map[int]string),
 		publishedVersionsCache: cache,
 	}
 }
@@ -207,13 +212,18 @@ func interleaveByPackage(specs []PackageSpec) []int {
 }
 
 func (p *Publisher) publishOneWithAPI(spec PackageSpec, depth int, api *APIClient) PublishResult {
-	// A dependent publishing this version as its base provider holds the same lock, so it waits for this publish to finish.
-	unlock := p.lockDependency(spec.String())
+	p.mu.Lock()
+	p.nextWorker++
+	worker := p.nextWorker
+	p.mu.Unlock()
+
+	// A dependent publishing this version as its base provider takes the same lock, so it waits for this publish to finish.
+	unlock, _ := p.lockDependency(spec.String(), worker)
 	defer unlock()
-	return p.publishWithAncestors(spec, depth, api, nil)
+	return p.publishWithAncestors(spec, depth, api, nil, worker)
 }
 
-func (p *Publisher) publishWithAncestors(spec PackageSpec, depth int, api *APIClient, ancestors []string) PublishResult {
+func (p *Publisher) publishWithAncestors(spec PackageSpec, depth int, api *APIClient, ancestors []string, worker int) PublishResult {
 	key := spec.String()
 
 	p.mu.Lock()
@@ -303,7 +313,7 @@ func (p *Publisher) publishWithAncestors(spec PackageSpec, depth int, api *APICl
 			result.Reason = fmt.Sprintf("dependency_unresolvable: %s@%s: %v", baseProv.Name, baseProv.Version, err)
 			return result
 		}
-		if failure := p.ensureBaseProvider(baseSpec, depth, api, append(ancestors, key), &result); failure != "" {
+		if failure := p.ensureBaseProvider(baseSpec, depth, api, append(ancestors, key), worker, &result); failure != "" {
 			result.Status = "failed"
 			result.Reason = failure
 			return result
@@ -362,14 +372,17 @@ func (p *Publisher) publishWithAncestors(spec PackageSpec, depth int, api *APICl
 	return result
 }
 
-func (p *Publisher) ensureBaseProvider(base PackageSpec, depth int, api *APIClient, ancestors []string, result *PublishResult) string {
+func (p *Publisher) ensureBaseProvider(base PackageSpec, depth int, api *APIClient, ancestors []string, worker int, result *PublishResult) string {
 	key := base.String()
 
 	if slices.Contains(ancestors, key) {
 		return "dependency_cycle: " + strings.Join(append(slices.Clone(ancestors), key), " -> ")
 	}
 
-	unlock := p.lockDependency(key)
+	unlock, cycle := p.lockDependency(key, worker)
+	if cycle {
+		return "dependency_cycle: " + strings.Join(append(slices.Clone(ancestors), key), " -> ") + " (through another worker)"
+	}
 	defer unlock()
 
 	exists, err := api.CheckVersionExists(base.Source, base.Publisher, base.Name, base.Version)
@@ -394,7 +407,7 @@ func (p *Publisher) ensureBaseProvider(base PackageSpec, depth int, api *APIClie
 		return fmt.Sprintf("dependency_unresolvable: %s: %v", key, err)
 	}
 
-	dependency := p.publishWithAncestors(resolved, depth+1, api, ancestors)
+	dependency := p.publishWithAncestors(resolved, depth+1, api, ancestors, worker)
 	switch dependency.Status {
 	case "failed":
 		return fmt.Sprintf("dependency_failed: %s: %s", key, dependency.Reason)
@@ -427,17 +440,45 @@ func (p *Publisher) resolveDependency(spec PackageSpec) (PackageSpec, error) {
 	return NewUpstreamProber(p.fetcher, 1).probeOne(spec)
 }
 
-func (p *Publisher) lockDependency(key string) (unlock func()) {
+// lockDependency takes the lock for one package version. It returns cycle instead of blocking when waiting would deadlock: the lock's owner is, through other workers' waits, waiting on a lock this worker holds.
+func (p *Publisher) lockDependency(key string, worker int) (unlock func(), cycle bool) {
 	p.mu.Lock()
 	lock, ok := p.dependencyLocks[key]
 	if !ok {
 		lock = &sync.Mutex{}
 		p.dependencyLocks[key] = lock
 	}
+	for target := key; ; {
+		owner, held := p.dependencyLockOwners[target]
+		if !held {
+			break
+		}
+		if owner == worker {
+			p.mu.Unlock()
+			return nil, true
+		}
+		next, waiting := p.workersWaitingFor[owner]
+		if !waiting {
+			break
+		}
+		target = next
+	}
+	p.workersWaitingFor[worker] = key
 	p.mu.Unlock()
 
 	lock.Lock()
-	return lock.Unlock
+
+	p.mu.Lock()
+	delete(p.workersWaitingFor, worker)
+	p.dependencyLockOwners[key] = worker
+	p.mu.Unlock()
+
+	return func() {
+		p.mu.Lock()
+		delete(p.dependencyLockOwners, key)
+		p.mu.Unlock()
+		lock.Unlock()
+	}, false
 }
 
 func (p *Publisher) buildConsoleURL(spec PackageSpec) string {

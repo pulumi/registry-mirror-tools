@@ -412,3 +412,42 @@ func TestPublisher_DependentWaitsForABaseProviderAnotherWorkerIsPublishing(t *te
 		t.Errorf("events = %v, want the base provider completed before the dependent starts", f.events)
 	}
 }
+
+func TestPublisher_BaseProvidersThatNameEachOtherAcrossWorkersFailInsteadOfDeadlocking(t *testing.T) {
+	client := rmtesting.NewFakeHTTPClient()
+	files := map[string]string{}
+	var specs []PackageSpec
+	for name, base := range map[string]string{"alpha": "beta", "beta": "alpha"} {
+		files["HEAD:themes/default/data/registry/packages/"+name+".yaml"] = "name: " + name + "\npublisher: Pulumi\nversion: v1.0.0\nrepo_url: https://github.com/pulumi/pulumi-" + name + "\n"
+		schema := schemaWithBase(name, "1.0.0", base, "1.0.0")
+		client.OnFunc("GET", "/"+name+"/schema.json", func(*http.Request) *http.Response {
+			time.Sleep(50 * time.Millisecond)
+			return response(http.StatusOK, schema, nil)
+		})
+		client.OnGet("/"+name+"/docs.md", []byte("docs"))
+		specs = append(specs, PackageSpec{
+			Source: "pulumi", Publisher: "pulumi", Name: name, Version: "1.0.0",
+			SchemaURL: "https://example.com/" + name + "/schema.json",
+			DocsURL:   "https://example.com/" + name + "/docs.md",
+		})
+	}
+	p := publisherWith(client, PublishConfig{PublisherMapping: testPublishers, Concurrency: 2})
+	p.arch = NewGitArchaeologistWithRepo(failingRepo{files: files})
+
+	done := make(chan []PublishResult, 1)
+	go func() {
+		results, _ := p.Publish(specs)
+		done <- results
+	}()
+
+	select {
+	case results := <-done:
+		for _, r := range results {
+			if r.Status != "failed" {
+				t.Errorf("%s: got %q (%s), want failed", r.Package, r.Status, r.Reason)
+			}
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Publish deadlocked on base providers that name each other")
+	}
+}
