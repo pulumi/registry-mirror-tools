@@ -46,7 +46,7 @@ type app struct {
 	stderr       io.Writer
 	colors       *registrymirror.ColorWriter
 	newCache     func(apiURL, token string) versionCache
-	newPublisher func(cfg registrymirror.PublishConfig) publisher
+	newPublisher func(cfg registrymirror.PublishConfig) (publisher, error)
 	prompter     prompter
 }
 
@@ -85,7 +85,7 @@ func (a *app) run(registryRepo string, opts options) error {
 		specs = approved
 	}
 
-	p := a.newPublisher(registrymirror.PublishConfig{
+	p, err := a.newPublisher(registrymirror.PublishConfig{
 		APIURL:                 a.env.apiURL,
 		Token:                  a.env.token,
 		GithubToken:            a.env.githubToken,
@@ -99,6 +99,9 @@ func (a *app) run(registryRepo string, opts options) error {
 		Log:                    a.stderr,
 		PublishedVersionsCache: cache,
 	})
+	if err != nil {
+		return err
+	}
 
 	tally := &tally{}
 	if _, err := p.PublishWithProgress(specs, a.progressReporter(tally)); err != nil {

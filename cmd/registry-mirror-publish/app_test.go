@@ -4,6 +4,8 @@ import (
 	"bufio"
 	"bytes"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -80,6 +82,8 @@ type harness struct {
 	cache     *fakeCache
 	publisher *fakePublisher
 	prompter  *fakePrompter
+
+	newPublisherErr error
 }
 
 func newHarness(stdin string) *harness {
@@ -91,14 +95,17 @@ func newHarness(stdin string) *harness {
 		prompter:  &fakePrompter{},
 	}
 	h.app = &app{
-		env:          environment{apiURL: "https://api.example.com", token: "tok", githubToken: "gh"},
-		stdin:        strings.NewReader(stdin),
-		stdout:       h.stdout,
-		stderr:       h.stderr,
-		colors:       registrymirror.NewPlainColorWriter(),
-		newCache:     func(string, string) versionCache { return h.cache },
-		newPublisher: func(cfg registrymirror.PublishConfig) publisher { h.publisher.gotCfg = cfg; return h.publisher },
-		prompter:     h.prompter,
+		env:      environment{apiURL: "https://api.example.com", token: "tok", githubToken: "gh"},
+		stdin:    strings.NewReader(stdin),
+		stdout:   h.stdout,
+		stderr:   h.stderr,
+		colors:   registrymirror.NewPlainColorWriter(),
+		newCache: func(string, string) versionCache { return h.cache },
+		newPublisher: func(cfg registrymirror.PublishConfig) (publisher, error) {
+			h.publisher.gotCfg = cfg
+			return h.publisher, h.newPublisherErr
+		},
+		prompter: h.prompter,
 	}
 	return h
 }
@@ -371,7 +378,36 @@ func TestProductionApp_ReadsTheEnvironment(t *testing.T) {
 	if a.env != want {
 		t.Errorf("env = %+v, want %+v", a.env, want)
 	}
-	if a.newCache("https://api.example.com", "tok") == nil || a.newPublisher(registrymirror.PublishConfig{}) == nil || a.prompter == nil {
+	if a.newCache("https://api.example.com", "tok") == nil || a.prompter == nil {
 		t.Error("incomplete wiring")
+	}
+}
+
+func TestRun_PublisherSetupError(t *testing.T) {
+	h := newHarness(twoSpecs)
+	h.newPublisherErr = errors.New("no mapping")
+
+	if err := h.app.run("/repo", options{}); err == nil || err.Error() != "no mapping" {
+		t.Fatalf("error = %v, want the setup error", err)
+	}
+}
+
+func TestProductionApp_LoadsThePublisherMappingFromTheRegistryRepository(t *testing.T) {
+	a := productionApp()
+
+	if _, err := a.newPublisher(registrymirror.PublishConfig{RegistryRepoPath: t.TempDir()}); err == nil || !strings.Contains(err.Error(), "failed to load publisher mapping") {
+		t.Errorf("without a mapping file: error = %v", err)
+	}
+
+	repo := t.TempDir()
+	dir := filepath.Join(repo, "tools", "resourcedocsgen", "pkg", "publishers")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "publisher-names.json"), []byte(`{"Pulumi":"pulumi"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if p, err := a.newPublisher(registrymirror.PublishConfig{RegistryRepoPath: repo}); err != nil || p == nil {
+		t.Errorf("with a mapping file: got %v, %v", p, err)
 	}
 }

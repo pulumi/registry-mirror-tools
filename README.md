@@ -298,10 +298,16 @@ Publishes packages to the registry API. Requires `PULUMI_API_URL` and `PULUMI_AC
 | `--dry-run` | Show what would be published |
 | `--attended` | Interactive confirmation prompt |
 | `--concurrency` | Parallel workers (default: 4) |
-| `--no-resolve-deps` | Fail instead of auto-resolving dependencies |
+| `--no-resolve-deps` | Fail when a base provider is not published, instead of publishing it first |
 | `--max-retries` | Retries for transient errors (default: 3) |
 
 Input: NDJSON from discover (must include `schema_url` and `docs_url`)
+
+#### Base providers
+
+A parameterized package, such as the OpenTofu providers, declares a `parameterization.baseProvider` in its schema. Before publishing the package, the tool checks that the base provider version is published. The base provider's source and publisher come from its entry in the registry repository, mapped to the API names the same way `registry-mirror-discover` does, so nothing is assumed about the instance. If the version is not published, the tool resolves its schema and docs from the registry repository history, or by probing GitHub, and publishes it first. Dependents that share a base provider wait for it, and it is published once. With `--no-resolve-deps` a missing base provider fails the package with `dependency_missing`.
+
+Failure reasons: `dependency_missing`, `dependency_unresolvable`, `dependency_check_failed`, `dependency_failed` and `dependency_cycle`.
 
 ### Package spec format
 

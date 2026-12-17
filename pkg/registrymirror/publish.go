@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -19,6 +20,7 @@ type Publisher struct {
 	mu                     sync.Mutex
 	inFlight               map[string]bool
 	publishedThisSession   map[string]bool
+	dependencyLocks        map[string]*sync.Mutex
 	publishedVersionsCache PublishedVersionsCache
 }
 
@@ -33,6 +35,7 @@ type PublishConfig struct {
 	DryRun             bool
 	Concurrency        int
 	ConsoleOrg         string
+	PublisherMapping   PublisherMapping
 	Log                io.Writer
 
 	PublishedVersionsCache PublishedVersionsCache
@@ -80,6 +83,7 @@ func NewPublisher(cfg PublishConfig) *Publisher {
 		config:                 cfg,
 		inFlight:               make(map[string]bool),
 		publishedThisSession:   make(map[string]bool),
+		dependencyLocks:        make(map[string]*sync.Mutex),
 		publishedVersionsCache: cache,
 	}
 }
@@ -203,6 +207,10 @@ func interleaveByPackage(specs []PackageSpec) []int {
 }
 
 func (p *Publisher) publishOneWithAPI(spec PackageSpec, depth int, api *APIClient) PublishResult {
+	return p.publishWithAncestors(spec, depth, api, nil)
+}
+
+func (p *Publisher) publishWithAncestors(spec PackageSpec, depth int, api *APIClient, ancestors []string) PublishResult {
 	key := spec.String()
 
 	p.mu.Lock()
@@ -285,28 +293,17 @@ func (p *Publisher) publishOneWithAPI(spec PackageSpec, depth int, api *APIClien
 	}
 
 	baseProv, _ := p.fetcher.ExtractBaseProvider(schemaBytes)
-	if baseProv != nil && !p.config.NoResolveDeps {
-		depSpec := PackageSpec{
-			Source:    spec.Source,
-			Publisher: spec.Publisher,
-			Name:      baseProv.Name,
-			Version:   baseProv.Version,
+	if baseProv != nil {
+		baseSpec, err := p.identifyBaseProvider(baseProv)
+		if err != nil {
+			result.Status = "failed"
+			result.Reason = fmt.Sprintf("dependency_unresolvable: %s@%s: %v", baseProv.Name, baseProv.Version, err)
+			return result
 		}
-		depKey := depSpec.String()
-		exists, _ := api.CheckVersionExists(depSpec.Source, depSpec.Publisher, depSpec.Name, depSpec.Version)
-
-		p.mu.Lock()
-		depPublishedThisSession := p.publishedThisSession[depKey]
-		p.mu.Unlock()
-
-		if !exists && !depPublishedThisSession {
-			depResult := p.publishOneWithAPI(depSpec, depth+1, api)
-			if depResult.Status == "failed" {
-				result.Status = "failed"
-				result.Reason = fmt.Sprintf("dependency_failed: %s: %s", depKey, depResult.Reason)
-				return result
-			}
-			result.ResolvedDeps = append(result.ResolvedDeps, depKey)
+		if failure := p.ensureBaseProvider(baseSpec, depth, api, append(ancestors, key), &result); failure != "" {
+			result.Status = "failed"
+			result.Reason = failure
+			return result
 		}
 	}
 
@@ -360,6 +357,84 @@ func (p *Publisher) publishOneWithAPI(spec PackageSpec, depth int, api *APIClien
 	p.mu.Unlock()
 
 	return result
+}
+
+func (p *Publisher) ensureBaseProvider(base PackageSpec, depth int, api *APIClient, ancestors []string, result *PublishResult) string {
+	key := base.String()
+
+	if slices.Contains(ancestors, key) {
+		return "dependency_cycle: " + strings.Join(append(slices.Clone(ancestors), key), " -> ")
+	}
+
+	unlock := p.lockDependency(key)
+	defer unlock()
+
+	exists, err := api.CheckVersionExists(base.Source, base.Publisher, base.Name, base.Version)
+	if err != nil && !p.config.DryRun {
+		return fmt.Sprintf("dependency_check_failed: %s: %v", key, err)
+	}
+
+	p.mu.Lock()
+	publishedThisSession := p.publishedThisSession[key]
+	p.mu.Unlock()
+
+	if exists || publishedThisSession {
+		return ""
+	}
+
+	if p.config.NoResolveDeps {
+		return "dependency_missing: " + key
+	}
+
+	resolved, err := p.resolveDependency(base)
+	if err != nil {
+		return fmt.Sprintf("dependency_unresolvable: %s: %v", key, err)
+	}
+
+	dependency := p.publishWithAncestors(resolved, depth+1, api, ancestors)
+	switch dependency.Status {
+	case "failed":
+		return fmt.Sprintf("dependency_failed: %s: %s", key, dependency.Reason)
+	case "published", "dry_run":
+		result.ResolvedDeps = append(result.ResolvedDeps, key)
+	}
+	return ""
+}
+
+func (p *Publisher) identifyBaseProvider(base *BaseProvider) (PackageSpec, error) {
+	if p.arch == nil {
+		return PackageSpec{}, fmt.Errorf("no registry repository to look up its publisher")
+	}
+
+	source, publisher, err := p.arch.PackageIdentity(base.Name, p.config.PublisherMapping)
+	if err != nil {
+		return PackageSpec{}, fmt.Errorf("cannot look up its publisher in the registry repository: %w", err)
+	}
+
+	return PackageSpec{Source: source, Publisher: publisher, Name: base.Name, Version: base.Version}, nil
+}
+
+func (p *Publisher) resolveDependency(spec PackageSpec) (PackageSpec, error) {
+	if p.arch != nil {
+		if resolved, err := p.arch.ResolveSpec(spec); err == nil && resolved.SchemaURL != "" {
+			return resolved, nil
+		}
+	}
+
+	return NewUpstreamProber(p.fetcher, 1).probeOne(spec)
+}
+
+func (p *Publisher) lockDependency(key string) (unlock func()) {
+	p.mu.Lock()
+	lock, ok := p.dependencyLocks[key]
+	if !ok {
+		lock = &sync.Mutex{}
+		p.dependencyLocks[key] = lock
+	}
+	p.mu.Unlock()
+
+	lock.Lock()
+	return lock.Unlock
 }
 
 func (p *Publisher) buildConsoleURL(spec PackageSpec) string {

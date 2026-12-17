@@ -86,8 +86,13 @@ func productionApp() *app {
 		newCache: func(apiURL, token string) versionCache {
 			return registrymirror.NewAPIPublishedVersionsCache(registrymirror.NewAPIClient(apiURL, token))
 		},
-		newPublisher: func(cfg registrymirror.PublishConfig) publisher {
-			return registrymirror.NewPublisher(cfg)
+		newPublisher: func(cfg registrymirror.PublishConfig) (publisher, error) {
+			publishers, err := registrymirror.LoadPublisherMapping(cfg.RegistryRepoPath)
+			if err != nil {
+				return nil, fmt.Errorf("failed to load publisher mapping: %w", err)
+			}
+			cfg.PublisherMapping = publishers
+			return registrymirror.NewPublisher(cfg), nil
 		},
 		prompter: &ttyPrompter{stderr: os.Stderr, colors: colors, openTTY: openControllingTerminal},
 	}

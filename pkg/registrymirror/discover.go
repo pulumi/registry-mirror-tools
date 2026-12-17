@@ -120,10 +120,7 @@ func (d *Discoverer) discoverForPackage(pkgName string, opts DiscoverOptions) ([
 		return nil, err
 	}
 
-	source := "pulumi"
-	if strings.Contains(pkgYAML.RepoURL, "opentofu") {
-		source = "opentofu"
-	}
+	source := pkgYAML.Source()
 
 	publisher := d.publishers.Resolve(pkgYAML.Publisher)
 
@@ -182,29 +179,13 @@ func (d *Discoverer) resolveURLs(pkgName, version string) (schemaURL, docsURL st
 		return "", "", nil
 	}
 
-	source := "pulumi"
-	if strings.Contains(pkgYAML.RepoURL, "opentofu") {
-		source = "opentofu"
-	}
+	source := pkgYAML.Source()
 
 	return BuildSchemaURL(pkgYAML), BuildDocsURL(pkgYAML, source), &pkgYAML.UpdatedOn
 }
 
 func (d *Discoverer) ResolveSpec(spec PackageSpec) (PackageSpec, error) {
-	commit, err := d.arch.FindVersionCommit(spec.Name, spec.Version)
-	if err != nil {
-		return spec, err
-	}
-
-	pkgYAML, err := d.arch.GetPackageAtCommit(commit, spec.Name)
-	if err != nil {
-		return spec, err
-	}
-
-	spec.SchemaURL = BuildSchemaURL(pkgYAML)
-	spec.DocsURL = BuildDocsURL(pkgYAML, spec.Source)
-	spec.PublishedAt = &pkgYAML.UpdatedOn
-	return spec, nil
+	return d.arch.ResolveSpec(spec)
 }
 
 func (d *Discoverer) ResolveSpecs(specs []PackageSpec) ([]PackageSpec, error) {
