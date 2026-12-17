@@ -163,6 +163,9 @@ concurrency:
   group: registry-mirror
   cancel-in-progress: false
 
+permissions:
+  contents: read
+
 jobs:
   mirror:
     runs-on: ubuntu-latest
@@ -238,6 +241,8 @@ prek install
 - The `pulumi` and `opentofu` [registry sources](#registry-sources) on the target instance
 
 ### Installation
+
+For a scheduled or unattended run, install a specific commit instead of `@latest`, as in the [CI example](#ci-keep-a-mirror-up-to-date), so that a change to the tools doesn't change the mirror unnoticed.
 
 ```bash
 # From source
