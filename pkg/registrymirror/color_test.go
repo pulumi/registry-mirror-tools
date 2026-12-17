@@ -23,3 +23,11 @@ func TestColorWriter_ColoredWhenEnabled(t *testing.T) {
 		t.Errorf("Colored() = %q, want %q", got, want)
 	}
 }
+
+func TestPlainColorWriter(t *testing.T) {
+	w := NewPlainColorWriter()
+
+	if w.Enabled() || w.Colored(ColorRed, "x") != "x" {
+		t.Error("plain writer must not add colors")
+	}
+}
