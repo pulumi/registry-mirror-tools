@@ -18,11 +18,10 @@ type APIClient struct {
 }
 
 func (c *APIClient) logAPI(format string, args ...interface{}) {
-	w := c.logWriter
-	if w == nil {
-		w = os.Stderr
+	if c.logWriter == nil {
+		return
 	}
-	_, _ = fmt.Fprintf(w, ColorGray+"[api] "+format+ColorReset+"\n", args...)
+	_, _ = fmt.Fprintf(c.logWriter, ColorGray+"[api] "+format+ColorReset+"\n", args...)
 }
 
 func (c *APIClient) WithLogWriter(w io.Writer) *APIClient {
@@ -41,6 +40,7 @@ func NewAPIClient(baseURL, token string) *APIClient {
 		httpClient: &http.Client{
 			Timeout: 60 * time.Second,
 		},
+		logWriter: os.Stderr,
 	}
 }
 

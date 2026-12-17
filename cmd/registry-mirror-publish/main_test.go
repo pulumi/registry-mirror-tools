@@ -81,7 +81,7 @@ func TestConfirmWithReader(t *testing.T) {
 			reader := bufio.NewReader(strings.NewReader(tt.input))
 			var output bytes.Buffer
 
-			approved, err := confirmWithReader(specs, reader, &output)
+			approved, err := confirmWithReader(specs, reader, &output, registrymirror.NewPlainColorWriter())
 			if err != nil {
 				t.Fatalf("confirmWithReader() error = %v", err)
 			}
@@ -123,7 +123,7 @@ func TestConfirmWithReaderPackageApproval(t *testing.T) {
 	reader := bufio.NewReader(strings.NewReader("p\np\n"))
 	var output bytes.Buffer
 
-	approved, err := confirmWithReader(specs, reader, &output)
+	approved, err := confirmWithReader(specs, reader, &output, registrymirror.NewPlainColorWriter())
 	if err != nil {
 		t.Fatalf("confirmWithReader() error = %v", err)
 	}
@@ -150,7 +150,7 @@ func TestConfirmWithReaderApproveAll(t *testing.T) {
 	reader := bufio.NewReader(strings.NewReader("y\na\n"))
 	var output bytes.Buffer
 
-	approved, err := confirmWithReader(specs, reader, &output)
+	approved, err := confirmWithReader(specs, reader, &output, registrymirror.NewPlainColorWriter())
 	if err != nil {
 		t.Fatalf("confirmWithReader() error = %v", err)
 	}

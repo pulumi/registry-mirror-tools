@@ -12,16 +12,6 @@ type GitArchaeologist struct {
 	repo GitRepo
 }
 
-// NewGitArchaeologist creates a new archaeologist for the given repo path.
-// Deprecated: Use NewGitArchaeologistWithError to handle initialization errors.
-func NewGitArchaeologist(repoPath string) *GitArchaeologist {
-	repo, err := OpenGitRepo(repoPath)
-	if err != nil {
-		return &GitArchaeologist{repo: nil}
-	}
-	return &GitArchaeologist{repo: repo}
-}
-
 func NewGitArchaeologistWithError(repoPath string) (*GitArchaeologist, error) {
 	repo, err := OpenGitRepo(repoPath)
 	if err != nil {

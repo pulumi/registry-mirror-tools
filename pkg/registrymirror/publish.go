@@ -4,8 +4,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/url"
-	"os"
 	"strings"
 	"sync"
 	"time"
@@ -32,6 +32,8 @@ type PublishConfig struct {
 	MaxRetries         int
 	DryRun             bool
 	Concurrency        int
+	ConsoleOrg         string
+	Log                io.Writer
 
 	PublishedVersionsCache PublishedVersionsCache
 
@@ -45,6 +47,10 @@ func NewPublisher(cfg PublishConfig) *Publisher {
 	}
 	if cfg.MaxRetries == 0 {
 		cfg.MaxRetries = 3
+	}
+
+	if cfg.Log == nil {
+		cfg.Log = io.Discard
 	}
 
 	api := cfg.API
@@ -143,9 +149,9 @@ func (p *Publisher) PublishWithProgress(specs []PackageSpec, progress ProgressFu
 			}
 			collected[ir.idx] = ir.result
 			completed++
-			fmt.Fprintf(os.Stderr, "Finished %s\n", specs[ir.idx].String())
+			_, _ = fmt.Fprintf(p.config.Log, "Finished %s\n", specs[ir.idx].String())
 			if ir.logs != "" {
-				fmt.Fprint(os.Stderr, ir.logs)
+				_, _ = fmt.Fprint(p.config.Log, ir.logs)
 			}
 			if progress != nil {
 				progress(completed, total, specs[ir.idx], &ir.result)
@@ -375,8 +381,8 @@ func (p *Publisher) buildConsoleURL(spec PackageSpec) string {
 	}
 
 	org := "$ORG"
-	if envOrg := os.Getenv("CONSOLE_ORG"); envOrg != "" {
-		org = envOrg
+	if p.config.ConsoleOrg != "" {
+		org = p.config.ConsoleOrg
 	}
 
 	return fmt.Sprintf("%s://%s/%s/idp/registry/%s/%s/%s?version=%s",
