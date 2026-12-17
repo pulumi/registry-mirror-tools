@@ -32,18 +32,8 @@ func (f *FakeHTTPClient) Do(req *http.Request) (*http.Response, error) {
 	f.requests = append(f.requests, req)
 	f.mu.Unlock()
 
-	f.mu.RLock()
-	defer f.mu.RUnlock()
-
-	key := req.Method + " " + req.URL.Path
-	if handler, ok := f.routes[key]; ok {
+	if handler := f.route(req); handler != nil {
 		return handler(req), nil
-	}
-
-	for pattern, handler := range f.routes {
-		if matchRoute(pattern, req.Method, req.URL.Path) {
-			return handler(req), nil
-		}
 	}
 
 	return &http.Response{
@@ -51,6 +41,24 @@ func (f *FakeHTTPClient) Do(req *http.Request) (*http.Response, error) {
 		Body:       io.NopCloser(strings.NewReader("not found")),
 		Header:     make(http.Header),
 	}, nil
+}
+
+// route returns the handler for req without holding the lock while it runs, so a slow handler does not block other requests.
+func (f *FakeHTTPClient) route(req *http.Request) RouteHandler {
+	f.mu.RLock()
+	defer f.mu.RUnlock()
+
+	key := req.Method + " " + req.URL.Path
+	if handler, ok := f.routes[key]; ok {
+		return handler
+	}
+
+	for pattern, handler := range f.routes {
+		if matchRoute(pattern, req.Method, req.URL.Path) {
+			return handler
+		}
+	}
+	return nil
 }
 
 // OnGet registers a handler for GET requests to the given path.

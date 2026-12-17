@@ -207,6 +207,9 @@ func interleaveByPackage(specs []PackageSpec) []int {
 }
 
 func (p *Publisher) publishOneWithAPI(spec PackageSpec, depth int, api *APIClient) PublishResult {
+	// A dependent publishing this version as its base provider holds the same lock, so it waits for this publish to finish.
+	unlock := p.lockDependency(spec.String())
+	defer unlock()
 	return p.publishWithAncestors(spec, depth, api, nil)
 }
 

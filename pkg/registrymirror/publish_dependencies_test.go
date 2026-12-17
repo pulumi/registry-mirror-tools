@@ -6,6 +6,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	rmtesting "github.com/pulumi/registry-mirror-tools/pkg/registrymirror/testing"
 )
@@ -371,5 +372,43 @@ func TestPublisher_FailsWhenTheBaseProviderCannotBeIdentified(t *testing.T) {
 				t.Error("published the dependent without knowing its base provider")
 			}
 		})
+	}
+}
+
+func TestPublisher_DependentWaitsForABaseProviderAnotherWorkerIsPublishing(t *testing.T) {
+	f := newDependencyFixture("coder")
+	p := publisherWith(f.client, PublishConfig{PublisherMapping: testPublishers, Concurrency: 2})
+	p.arch = f.serveBaseFromRegistryHistory()
+	f.client.OnFunc("POST", basePath, func(*http.Request) *http.Response {
+		f.baseStarts.Add(1)
+		f.record("start:base")
+		time.Sleep(200 * time.Millisecond)
+		return response(http.StatusOK, rmtesting.StartPublishResponseJSON("op-base"), nil)
+	})
+	f.client.OnFunc("GET", "/coder/schema.json", func(*http.Request) *http.Response {
+		time.Sleep(50 * time.Millisecond)
+		return response(http.StatusOK, schemaWithBase("coder", "2.19.0", "terraform-provider", "1.0.1"), nil)
+	})
+	base := PackageSpec{
+		Source: "pulumi", Publisher: "pulumi", Name: "terraform-provider", Version: "1.0.1",
+		SchemaURL: "https://example.com/base/schema.json",
+		DocsURL:   "https://example.com/pulumi/pulumi-terraform-provider/v1.0.1/docs/_index.md",
+	}
+
+	results, err := p.Publish([]PackageSpec{base, dependentSpec("coder")})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, r := range results {
+		if r.Status != "published" && r.Status != "skipped" {
+			t.Errorf("%s: got %q (%s)", r.Package, r.Status, r.Reason)
+		}
+	}
+	if f.baseStarts.Load() != 1 {
+		t.Errorf("base provider started %d times, want once", f.baseStarts.Load())
+	}
+	if f.indexOf("complete:base") < 0 || f.indexOf("complete:base") > f.indexOf("start:coder") {
+		t.Errorf("events = %v, want the base provider completed before the dependent starts", f.events)
 	}
 }
