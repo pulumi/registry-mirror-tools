@@ -411,3 +411,28 @@ func TestProductionApp_LoadsThePublisherMappingFromTheRegistryRepository(t *test
 		t.Errorf("with a mapping file: got %v, %v", p, err)
 	}
 }
+
+func TestRun_ChecksTheAPIURL(t *testing.T) {
+	for _, tt := range []struct{ url, wantErr, wantURL string }{
+		{"http://registry.internal.example", "must use https", ""},
+		{"api.example.com", "absolute http(s) URL", ""},
+		{"ftp://api.example.com", "absolute http(s) URL", ""},
+		{"https://api.example.com/", "", "https://api.example.com"},
+		{"http://localhost:8080", "", "http://localhost:8080"},
+	} {
+		h := newHarness(twoSpecs)
+		h.app.env.apiURL = tt.url
+
+		err := h.app.run("/repo", options{dryRun: true})
+
+		if tt.wantErr != "" {
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Errorf("%s: error = %v, want %q", tt.url, err, tt.wantErr)
+			}
+			continue
+		}
+		if err != nil || h.publisher.gotCfg.APIURL != tt.wantURL {
+			t.Errorf("%s: error = %v, APIURL = %q, want %q", tt.url, err, h.publisher.gotCfg.APIURL, tt.wantURL)
+		}
+	}
+}
