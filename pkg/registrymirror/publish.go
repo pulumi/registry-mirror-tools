@@ -1,6 +1,7 @@
 package registrymirror
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
@@ -270,6 +271,13 @@ func (p *Publisher) publishOneWithAPI(spec PackageSpec, depth int, api *APIClien
 		return result
 	}
 
+	schemaBytes, err = rewriteSchemaVersion(schemaBytes, spec.Version)
+	if err != nil {
+		result.Status = "failed"
+		result.Reason = "schema_version_rewrite_failed: " + err.Error()
+		return result
+	}
+
 	baseProv, _ := p.fetcher.ExtractBaseProvider(schemaBytes)
 	if baseProv != nil && !p.config.NoResolveDeps {
 		depSpec := PackageSpec{
@@ -483,4 +491,29 @@ func (p *Publisher) upload(api *APIClient, params UploadParams) error {
 	}
 
 	return nil
+}
+
+func rewriteSchemaVersion(schema []byte, targetVersion string) ([]byte, error) {
+	var partial map[string]json.RawMessage
+	if err := json.Unmarshal(schema, &partial); err != nil {
+		return schema, err
+	}
+
+	raw, ok := partial["version"]
+	if !ok {
+		return schema, nil
+	}
+
+	var current string
+	if err := json.Unmarshal(raw, &current); err != nil {
+		return schema, nil
+	}
+
+	if current == targetVersion {
+		return schema, nil
+	}
+
+	replacement, _ := json.Marshal(targetVersion)
+	partial["version"] = json.RawMessage(replacement)
+	return json.Marshal(partial)
 }

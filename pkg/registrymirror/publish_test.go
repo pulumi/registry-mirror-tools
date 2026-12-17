@@ -1,6 +1,7 @@
 package registrymirror
 
 import (
+	"encoding/json"
 	"io"
 	"net/http"
 	"strings"
@@ -500,5 +501,191 @@ func TestPublisher_PublishParallel_Progress(t *testing.T) {
 	}
 	if afterCalls != 3 {
 		t.Errorf("After calls = %d, want 3", afterCalls)
+	}
+}
+
+func TestRewriteSchemaVersion(t *testing.T) {
+	tests := []struct {
+		name        string
+		schema      string
+		target      string
+		wantVersion any
+		wantErr     bool
+	}{
+		{
+			name:        "placeholder is replaced",
+			schema:      `{"name":"p","version":"0.0.0-dev"}`,
+			target:      "1.2.3",
+			wantVersion: "1.2.3",
+		},
+		{
+			name:        "zero version is replaced",
+			schema:      `{"name":"p","version":"0.0.0"}`,
+			target:      "1.2.3",
+			wantVersion: "1.2.3",
+		},
+		{
+			name:        "stale version with build metadata is replaced",
+			schema:      `{"name":"p","version":"0.0.8+dirty"}`,
+			target:      "0.0.12",
+			wantVersion: "0.0.12",
+		},
+		{
+			name:        "leading v is replaced",
+			schema:      `{"name":"p","version":"v1.2.3"}`,
+			target:      "1.2.3",
+			wantVersion: "1.2.3",
+		},
+		{
+			name:        "matching version is kept",
+			schema:      `{"name":"p","version":"1.2.3"}`,
+			target:      "1.2.3",
+			wantVersion: "1.2.3",
+		},
+		{
+			name:        "missing version is not added",
+			schema:      `{"name":"p"}`,
+			target:      "1.2.3",
+			wantVersion: nil,
+		},
+		{
+			name:        "non-string version is kept",
+			schema:      `{"name":"p","version":7}`,
+			target:      "1.2.3",
+			wantVersion: float64(7),
+		},
+		{
+			name:    "invalid JSON is an error",
+			schema:  `{not json`,
+			target:  "1.2.3",
+			wantErr: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := rewriteSchemaVersion([]byte(tt.schema), tt.target)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("error = %v, wantErr %v", err, tt.wantErr)
+			}
+			if tt.wantErr {
+				return
+			}
+
+			var parsed map[string]any
+			if err := json.Unmarshal(got, &parsed); err != nil {
+				t.Fatalf("result is not valid JSON: %v", err)
+			}
+			if parsed["version"] != tt.wantVersion {
+				t.Errorf("version = %v, want %v", parsed["version"], tt.wantVersion)
+			}
+			if parsed["name"] != "p" {
+				t.Errorf("name = %v, want it preserved", parsed["name"])
+			}
+		})
+	}
+}
+
+func TestPublisher_PublishOne_RewritesPlaceholderVersion(t *testing.T) {
+	httpClient := setupPublishTestDeps()
+	httpClient.OnGet("/pulumi/pulumi-testpkg/v1.0.0/provider/cmd/pulumi-resource-testpkg/schema.json",
+		[]byte(rmtesting.SampleSchema("testpkg", "0.0.0-dev")))
+
+	var uploadedSchema []byte
+	httpClient.OnPost("/api/registry/packages/pulumi/pulumi/testpkg/versions", http.StatusOK,
+		[]byte(rmtesting.StartPublishResponseJSON("op-123")))
+	httpClient.OnFunc("PUT", "/upload/schema*", func(req *http.Request) *http.Response {
+		uploadedSchema, _ = io.ReadAll(req.Body)
+		return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody}
+	})
+	httpClient.OnPut("/upload/index*", http.StatusOK, nil)
+	httpClient.OnPost("/api/registry/packages/pulumi/pulumi/testpkg/versions/1.0.0/complete", http.StatusOK, nil)
+
+	publisher := NewPublisher(PublishConfig{
+		API:     NewAPIClientWithHTTPClient("https://api.example.com", "token", httpClient),
+		Fetcher: NewFetcherWithClient(httpClient, ""),
+	})
+
+	results, err := publisher.Publish([]PackageSpec{testSpec()})
+	if err != nil {
+		t.Fatalf("Publish() error = %v", err)
+	}
+	if results[0].Status != "published" {
+		t.Fatalf("Status = %q, reason %q", results[0].Status, results[0].Reason)
+	}
+
+	var uploaded struct {
+		Version string `json:"version"`
+	}
+	if err := json.Unmarshal(uploadedSchema, &uploaded); err != nil {
+		t.Fatalf("uploaded schema is not valid JSON: %v", err)
+	}
+	if uploaded.Version != "1.0.0" {
+		t.Errorf("uploaded schema version = %q, want %q", uploaded.Version, "1.0.0")
+	}
+}
+
+func TestPublisher_PublishOne_SchemaFetchFailed(t *testing.T) {
+	httpClient := rmtesting.NewFakeHTTPClient()
+
+	publisher := NewPublisher(PublishConfig{
+		API:     NewAPIClientWithHTTPClient("https://api.example.com", "token", httpClient),
+		Fetcher: NewFetcherWithClient(httpClient, ""),
+	})
+
+	results, _ := publisher.Publish([]PackageSpec{testSpec()})
+
+	if results[0].Status != "failed" || !strings.HasPrefix(results[0].Reason, "schema_fetch_failed") {
+		t.Errorf("got status %q reason %q, want failed with schema_fetch_failed", results[0].Status, results[0].Reason)
+	}
+}
+
+func TestPublisher_PublishOne_SchemaVersionRewriteFailed(t *testing.T) {
+	httpClient := rmtesting.NewFakeHTTPClient()
+	httpClient.OnGet("/pulumi/pulumi-testpkg/v1.0.0/provider/cmd/pulumi-resource-testpkg/schema.json", []byte(`[1,2]`))
+
+	publisher := NewPublisher(PublishConfig{
+		API:     NewAPIClientWithHTTPClient("https://api.example.com", "token", httpClient),
+		Fetcher: NewFetcherWithClient(httpClient, ""),
+	})
+
+	results, _ := publisher.Publish([]PackageSpec{testSpec()})
+
+	if results[0].Status != "failed" || !strings.HasPrefix(results[0].Reason, "schema_version_rewrite_failed") {
+		t.Errorf("got status %q reason %q, want failed with schema_version_rewrite_failed", results[0].Status, results[0].Reason)
+	}
+}
+
+func TestPublisher_PublishOne_DocsFetchFailed(t *testing.T) {
+	httpClient := rmtesting.NewFakeHTTPClient()
+	httpClient.OnGet("/pulumi/pulumi-testpkg/v1.0.0/provider/cmd/pulumi-resource-testpkg/schema.json",
+		[]byte(rmtesting.SampleSchema("testpkg", "1.0.0")))
+
+	publisher := NewPublisher(PublishConfig{
+		API:     NewAPIClientWithHTTPClient("https://api.example.com", "token", httpClient),
+		Fetcher: NewFetcherWithClient(httpClient, ""),
+	})
+
+	results, _ := publisher.Publish([]PackageSpec{testSpec()})
+
+	if results[0].Status != "failed" || !strings.HasPrefix(results[0].Reason, "docs_fetch_failed") {
+		t.Errorf("got status %q reason %q, want failed with docs_fetch_failed", results[0].Status, results[0].Reason)
+	}
+}
+
+func TestPublisher_PublishOne_PublishFailed(t *testing.T) {
+	httpClient := setupPublishTestDeps()
+	httpClient.OnPost("/api/registry/packages/pulumi/pulumi/testpkg/versions", http.StatusInternalServerError, []byte("boom"))
+
+	publisher := NewPublisher(PublishConfig{
+		API:        NewAPIClientWithHTTPClient("https://api.example.com", "token", httpClient),
+		Fetcher:    NewFetcherWithClient(httpClient, ""),
+		MaxRetries: 1,
+	})
+
+	results, _ := publisher.Publish([]PackageSpec{testSpec()})
+
+	if results[0].Status != "failed" || !strings.HasPrefix(results[0].Reason, "publish_failed") {
+		t.Errorf("got status %q reason %q, want failed with publish_failed", results[0].Status, results[0].Reason)
 	}
 }
