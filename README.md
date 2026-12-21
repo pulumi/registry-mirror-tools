@@ -10,7 +10,7 @@ Three commands that work together via pipes:
 - `registry-upstream-discover` - probes GitHub directly for schema files, useful for versions that were never added to the registry
 - `registry-mirror-publish` - publishes packages to a registry API
 
-These tools complement [resourcedocsgen](https://github.com/pulumi/registry/tree/main/tools/resourcedocsgen), which generates API documentation from provider schemas. See the [versioned docs example](#generate-versioned-docs) for how they work together.
+These tools complement [resourcedocsgen](https://github.com/pulumi/registry/tree/master/tools/resourcedocsgen), which generates API documentation from provider schemas. See the [versioned docs example](#generate-versioned-docs) for how they work together.
 
 Typical flow: `discover` outputs package specs with URLs, `publish` reads them from stdin and uploads to the API.
 
