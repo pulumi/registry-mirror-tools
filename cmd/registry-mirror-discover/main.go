@@ -38,7 +38,7 @@ Output: NDJSON (newline-delimited JSON) by default, or JSON array with --format 
   echo "pulumi/pulumi/aws@6.55.0" | registry-mirror-discover /path/to/registry
 
   # Pipe to publish
-  registry-mirror-discover /path/to/registry --packages random --minor-count 1 | registry-mirror-publish`,
+  registry-mirror-discover /path/to/registry --packages random --minor-count 1 | registry-mirror-publish /path/to/registry`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return newApp().run(args[0], opts)

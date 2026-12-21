@@ -6,7 +6,7 @@ Tools for publishing Pulumi provider packages to a registry mirror.
 
 Three commands that work together via pipes:
 
-- `registry-mirror-discover` - discovers package versions and resolves schema URLs from the [pulumi/registry](https://github.com/pulumi/registry) git history (including unmerged PR branches)
+- `registry-mirror-discover` - discovers package versions and resolves schema URLs from the [pulumi/registry](https://github.com/pulumi/registry) git history (the history of the checked-out commit only)
 - `registry-upstream-discover` - probes GitHub directly for schema files, useful for versions that were never added to the registry
 - `registry-mirror-publish` - publishes packages to a registry API
 
@@ -49,12 +49,10 @@ Things to know:
 - **OpenTofu packages need a base provider.** Their schemas name a base provider, such as `terraform-provider`. It is published first when it is missing, and once for all the packages that share it. With `--no-resolve-deps` a missing base provider fails the package instead.
 - **Schema versions must match.** The service rejects a schema whose own `version` differs from the version being published. The tool rewrites a differing `version` in the uploaded schema, such as `0.0.0-dev`, `0.0.0` or `0.0.8+dirty`, to the published version, and leaves a schema without a `version` alone.
 - **Set `GITHUB_TOKEN`.** Without it GitHub allows 60 requests per hour, and each package needs several.
-- **There is no default API URL.** `PULUMI_API_URL` must be set, so that a run cannot reach a production instance by accident.
+- **There is no default API URL.** `PULUMI_API_URL` must be set, so that a run cannot reach a production instance by accident. It must use https, unless it points at `localhost`.
 - **Review first with `--dry-run` or `--attended`.** `--dry-run` only reads from the API. `--attended` asks before each version.
 
 Versions that were never added to the registry repository can be found with `registry-upstream-discover`.
-
-![Attended mode publishing](assets/publish-attended-mode.png)
 
 ## Examples
 
@@ -163,14 +161,19 @@ concurrency:
   group: registry-mirror
   cancel-in-progress: false
 
+permissions:
+  contents: read
+
 jobs:
   mirror:
     runs-on: ubuntu-latest
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
         with:
           repository: pulumi/registry
           fetch-depth: 0
+          persist-credentials: false
 
       - uses: actions/setup-go@v5
         with:
@@ -187,7 +190,10 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PULUMI_API_URL: ${{ vars.MIRROR_API_URL }}
           PULUMI_ACCESS_TOKEN: ${{ secrets.MIRROR_ACCESS_TOKEN }}
-        run: registry-mirror-discover . --minor-count 1 --major-count 3 | registry-mirror-publish .
+        shell: bash
+        run: |
+          set -o pipefail
+          registry-mirror-discover . --minor-count 1 --major-count 3 | registry-mirror-publish .
 ```
 
 The job fails when any package fails to publish, so a failed run is visible and the next scheduled run tries the same versions again. Pin the tools to a commit so that a change to them does not alter the mirror unnoticed. The `pulumi` and `opentofu` sources must exist on the target instance before the first run.
@@ -239,6 +245,8 @@ prek install
 
 ### Installation
 
+For a scheduled or unattended run, install a specific commit instead of `@latest`, as in the [CI example](#ci-keep-a-mirror-up-to-date), so that a change to the tools doesn't change the mirror unnoticed.
+
 ```bash
 # From source
 make build
@@ -253,7 +261,7 @@ go install github.com/pulumi/registry-mirror-tools/cmd/registry-upstream-discove
 
 | Variable | Description |
 |----------|-------------|
-| `PULUMI_API_URL` | Required. API base URL, with no trailing slash or `/api`. |
+| `PULUMI_API_URL` | Required. API base URL without `/api`, using https unless it is `localhost`. |
 | `PULUMI_ACCESS_TOKEN` | Required for publishing. |
 | `GITHUB_TOKEN` | Recommended, for fetching schemas. |
 | `CONSOLE_ORG` | Optional. Org slug for console URLs. |
@@ -285,6 +293,7 @@ pulumi-admin users set-access <username> registry-admin
 Then [create a personal access token](https://www.pulumi.com/docs/pulumi-cloud/access-management/access-tokens/) for that user.
 
 The token is used by `registry-mirror-publish` to call the registry API endpoints:
+- `GET /api/registry/packages/{source}/{publisher}/{name}/versions` and `.../versions/{version}` - check what is already published
 - `POST /api/registry/packages/{source}/{publisher}/{name}/versions` - start publish
 - `POST /api/registry/packages/{source}/{publisher}/{name}/versions/{version}/complete` - complete publish
 
@@ -367,6 +376,7 @@ Publishes packages to the registry API. Requires `PULUMI_API_URL` and `PULUMI_AC
 | `--attended` | Interactive confirmation prompt |
 | `--concurrency` | Parallel workers (default: 4) |
 | `--no-resolve-deps` | Fail when a base provider is not published, instead of publishing it first |
+| `--max-dependency-depth` | Maximum depth of base providers to publish first (default: 5) |
 | `--max-retries` | Retries for transient errors (default: 3) |
 
 Input: NDJSON from discover (must include `schema_url` and `docs_url`)

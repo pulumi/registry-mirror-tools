@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/url"
 	"strings"
 
 	"github.com/pulumi/registry-mirror-tools/pkg/registrymirror"
@@ -58,6 +59,11 @@ func (a *app) run(registryRepo string, opts options) error {
 	if a.env.apiURL == "" {
 		return fmt.Errorf("PULUMI_API_URL is required (no default to prevent accidental production publishes)")
 	}
+	apiURL, err := checkAPIURL(a.env.apiURL)
+	if err != nil {
+		return err
+	}
+	a.env.apiURL = apiURL
 	if a.env.token == "" && !opts.dryRun {
 		return fmt.Errorf("PULUMI_ACCESS_TOKEN is required (or use --dry-run)")
 	}
@@ -233,4 +239,20 @@ func (a *app) progressReporter(t *tally) registrymirror.ProgressFunc {
 		}
 		_, _ = fmt.Fprintf(a.stderr, "%s\n\n", statusMsg)
 	}
+}
+
+// checkAPIURL refuses an API URL that would send the access token in cleartext to another machine.
+func checkAPIURL(raw string) (string, error) {
+	parsed, err := url.Parse(raw)
+	if err != nil || parsed.Host == "" || (parsed.Scheme != "https" && parsed.Scheme != "http") {
+		return "", fmt.Errorf("PULUMI_API_URL must be an absolute http(s) URL, got %q", raw)
+	}
+	if parsed.Scheme == "http" {
+		switch parsed.Hostname() {
+		case "localhost", "127.0.0.1", "::1":
+		default:
+			return "", fmt.Errorf("PULUMI_API_URL must use https unless it points at localhost, got %q", raw)
+		}
+	}
+	return strings.TrimRight(raw, "/"), nil
 }

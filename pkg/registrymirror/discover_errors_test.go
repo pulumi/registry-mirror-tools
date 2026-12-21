@@ -198,3 +198,15 @@ func TestParseSpecsFromReader_Formats(t *testing.T) {
 		}
 	}
 }
+
+func TestParseSpecsFromReader_NormalizesVersionsInEveryFormat(t *testing.T) {
+	for _, input := range []string{
+		`{"source":"pulumi","publisher":"pulumi","name":"aws","version":"v6.0.0"}`,
+		`[{"source":"pulumi","publisher":"pulumi","name":"aws","version":"v6.0.0"}]`,
+	} {
+		specs, err := ParseSpecsFromReader(strings.NewReader(input))
+		if err != nil || len(specs) != 1 || specs[0].Version != "6.0.0" {
+			t.Errorf("%s: got %+v, %v; want version 6.0.0", input, specs, err)
+		}
+	}
+}

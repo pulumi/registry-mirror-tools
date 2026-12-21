@@ -201,6 +201,14 @@ func (d *Discoverer) ResolveSpecs(specs []PackageSpec) ([]PackageSpec, error) {
 }
 
 func ParseSpecsFromReader(r io.Reader) ([]PackageSpec, error) {
+	specs, err := parseSpecs(r)
+	for i := range specs {
+		specs[i].Version = normalizeVersion(specs[i].Version)
+	}
+	return specs, err
+}
+
+func parseSpecs(r io.Reader) ([]PackageSpec, error) {
 	data, err := io.ReadAll(r)
 	if err != nil {
 		return nil, err

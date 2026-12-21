@@ -3,6 +3,7 @@ package registrymirror
 import (
 	"errors"
 	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -239,5 +240,60 @@ func TestAPIClient_WithLogWriterKeepsConnectionSettings(t *testing.T) {
 	}
 	if got := client.Requests()[0].Header.Get("Authorization"); got != "token token" {
 		t.Errorf("Authorization = %q, want the token kept", got)
+	}
+}
+
+type erroringHTTPClient struct{ requests []*http.Request }
+
+func (c *erroringHTTPClient) Do(req *http.Request) (*http.Response, error) {
+	c.requests = append(c.requests, req)
+	return nil, &url.Error{Op: "Put", URL: req.URL.String(), Err: errors.New("connection reset")}
+}
+
+func TestAPIClient_UploadErrorDoesNotIncludeThePresignedURL(t *testing.T) {
+	client := NewAPIClientWithHTTPClient("https://api.example.com", "token", &erroringHTTPClient{})
+	var log strings.Builder
+	client = client.WithLogWriter(&log)
+
+	err := client.UploadArtifactNamed("https://storage.example.com/upload/schema?X-Amz-Signature=secret", []byte("{}"), "schema")
+
+	if err == nil || !strings.Contains(err.Error(), "connection reset") {
+		t.Fatalf("error = %v, want the transport cause", err)
+	}
+	if strings.Contains(err.Error(), "secret") || strings.Contains(log.String(), "secret") {
+		t.Errorf("presigned signature leaked: error %q, log %q", err, log.String())
+	}
+}
+
+func TestAPIClient_EscapesPathSegments(t *testing.T) {
+	httpClient := &erroringHTTPClient{}
+	client := NewAPIClientWithHTTPClient("https://api.example.com", "token", httpClient)
+
+	_, _ = client.CheckVersionExists("pulumi", "pulumi", "../../orgs/x?y=1#", "1.0.0")
+
+	if got := httpClient.requests[0].URL.EscapedPath(); got != "/api/registry/packages/pulumi/pulumi/..%2F..%2Forgs%2Fx%3Fy=1%23/versions/1.0.0" {
+		t.Errorf("path = %q", got)
+	}
+	if httpClient.requests[0].URL.RawQuery != "" {
+		t.Errorf("query = %q, want none", httpClient.requests[0].URL.RawQuery)
+	}
+}
+
+func TestAPIClient_EscapesTheContinuationToken(t *testing.T) {
+	httpClient := rmtesting.NewFakeHTTPClient()
+	httpClient.OnFunc("GET", "/api/registry/packages/pulumi/pulumi/aws/versions", func(req *http.Request) *http.Response {
+		if req.URL.Query().Get("continuationToken") == "a+b&c=d" {
+			return response(http.StatusOK, `{"packages":[{"version":"2.0.0"}]}`, nil)
+		}
+		if req.URL.RawQuery != "" {
+			return response(http.StatusBadRequest, "bad token", nil)
+		}
+		return response(http.StatusOK, `{"packages":[{"version":"1.0.0"}],"continuationToken":"a+b&c=d"}`, nil)
+	})
+
+	versions, err := apiWith(httpClient).ListPublishedVersions("pulumi", "pulumi", "aws")
+
+	if err != nil || strings.Join(versions, ",") != "1.0.0,2.0.0" {
+		t.Errorf("versions = %v, %v; want both pages", versions, err)
 	}
 }
