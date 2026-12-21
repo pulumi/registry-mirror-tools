@@ -136,3 +136,24 @@ func TestPackageSpecRegistryURL(t *testing.T) {
 		t.Errorf("PackageSpec.RegistryURL() = %q, want %q", got, want)
 	}
 }
+
+func TestRegistryPackageYAML_Source(t *testing.T) {
+	tests := []struct {
+		name string
+		pkg  RegistryPackageYAML
+		want string
+	}{
+		{"github repository", RegistryPackageYAML{RepoURL: "https://github.com/pulumi/pulumi-aws"}, "pulumi"},
+		{"opentofu repository", RegistryPackageYAML{RepoURL: "https://github.com/opentofu/x"}, "opentofu"},
+		{"opentofu schema behind a provider repository", RegistryPackageYAML{
+			RepoURL:       "https://github.com/coder/terraform-provider-coder",
+			SchemaFileURL: "https://cdn.example.com/schemas/registry.opentofu.org/coder/coder/2.19.0/schema.json",
+		}, "opentofu"},
+	}
+
+	for _, tt := range tests {
+		if got := tt.pkg.Source(); got != tt.want {
+			t.Errorf("%s: Source() = %q, want %q", tt.name, got, tt.want)
+		}
+	}
+}

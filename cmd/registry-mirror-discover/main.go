@@ -1,27 +1,17 @@
 package main
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
-	"strings"
 
 	"github.com/pulumi/registry-mirror-tools/pkg/registrymirror"
 	"github.com/spf13/cobra"
 	"golang.org/x/sys/unix"
 )
 
-var stderrColors = registrymirror.NewColorWriter(os.Stderr.Fd())
+func newRootCmd(newApp func() *app) *cobra.Command {
+	var opts options
 
-var (
-	packages     string
-	versionRange string
-	minorCount   int
-	majorCount   int
-	outputFormat string
-)
-
-func main() {
 	rootCmd := &cobra.Command{
 		Use:   "registry-mirror-discover <registry-repo>",
 		Short: "Discover package versions with schema URLs",
@@ -48,145 +38,54 @@ Output: NDJSON (newline-delimited JSON) by default, or JSON array with --format 
   echo "pulumi/pulumi/aws@6.55.0" | registry-mirror-discover /path/to/registry
 
   # Pipe to publish
-  registry-mirror-discover /path/to/registry --packages random --minor-count 1 | registry-mirror-publish`,
+  registry-mirror-discover /path/to/registry --packages random --minor-count 1 | registry-mirror-publish /path/to/registry`,
 		Args: cobra.ExactArgs(1),
-		RunE: run,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return newApp().run(args[0], opts)
+		},
 	}
 
-	rootCmd.Flags().StringVar(&packages, "packages", "", "Comma-separated package names (or empty for all)")
-	rootCmd.Flags().StringVar(&versionRange, "versions", "", "Semver range filter (e.g., \">=4.0.0\", \"6.x\", \"^5.0.0\")")
-	rootCmd.Flags().IntVar(&minorCount, "minor-count", 0, "Keep N latest minors per major (0 = all versions)")
-	rootCmd.Flags().IntVar(&majorCount, "major-count", 0, "Limit to N most recent majors")
-	rootCmd.Flags().StringVar(&outputFormat, "format", "ndjson", "Output format: 'ndjson' (default) or 'json-array'")
+	rootCmd.Flags().StringVar(&opts.packages, "packages", "", "Comma-separated package names (or empty for all)")
+	rootCmd.Flags().StringVar(&opts.versionRange, "versions", "", "Semver range filter (e.g., \">=4.0.0\", \"6.x\", \"^5.0.0\")")
+	rootCmd.Flags().IntVar(&opts.minorCount, "minor-count", 0, "Keep N latest minors per major (0 = all versions)")
+	rootCmd.Flags().IntVar(&opts.majorCount, "major-count", 0, "Limit to N most recent majors")
+	rootCmd.Flags().StringVar(&opts.format, "format", "ndjson", "Output format: 'ndjson' (default) or 'json-array'")
 
 	rootCmd.SilenceUsage = true
-	if err := rootCmd.Execute(); err != nil {
+	return rootCmd
+}
+
+func main() {
+	if err := newRootCmd(productionApp).Execute(); err != nil {
 		os.Exit(1)
 	}
 }
 
-func run(cmd *cobra.Command, args []string) error {
-	registryRepo := args[0]
+func productionApp() *app {
+	return &app{
+		stdin:      os.Stdin,
+		stdinPiped: registrymirror.IsPiped(os.Stdin),
+		stdout:     os.Stdout,
+		stderr:     os.Stderr,
+		colors:     registrymirror.NewColorWriter(os.Stderr.Fd()),
+		open:       openDiscoverer,
+	}
+}
 
+func openDiscoverer(registryRepo string) (discoverer, error) {
 	publishers, err := registrymirror.LoadPublisherMapping(registryRepo)
 	if err != nil {
-		return fmt.Errorf("failed to load publisher mapping: %w", err)
+		return nil, fmt.Errorf("failed to load publisher mapping: %w", err)
 	}
 
-	discoverer, err := registrymirror.NewDiscoverer(registrymirror.DiscoverConfig{
+	d, err := registrymirror.NewDiscoverer(registrymirror.DiscoverConfig{
 		RegistryRepo:     registryRepo,
 		PublisherMapping: publishers,
 	})
 	if err != nil {
-		return fmt.Errorf("failed to initialize: %w", err)
+		return nil, fmt.Errorf("failed to initialize: %w", err)
 	}
-	defer func() { _ = discoverer.Close() }()
-
-	hasStdin := hasStdinInput()
-	hasPackages := packages != ""
-
-	if hasStdin && hasPackages {
-		return fmt.Errorf("cannot use both stdin input and --packages flag")
-	}
-
-	var specs []registrymirror.PackageSpec
-
-	if hasStdin {
-		specs, err = handleStdinMode(discoverer)
-		if err != nil {
-			return err
-		}
-	} else {
-		specs, err = handlePackagesMode(discoverer)
-		if err != nil {
-			return err
-		}
-	}
-
-	return outputSpecs(specs)
-}
-
-func hasStdinInput() bool {
-	stat, _ := os.Stdin.Stat()
-	return (stat.Mode() & os.ModeCharDevice) == 0
-}
-
-func handleStdinMode(discoverer *registrymirror.Discoverer) ([]registrymirror.PackageSpec, error) {
-	specs, err := registrymirror.ParseSpecsFromReader(os.Stdin)
-	if err != nil {
-		return nil, fmt.Errorf("failed to parse stdin: %w", err)
-	}
-
-	if len(specs) == 0 {
-		return nil, nil
-	}
-
-	resolved := make([]registrymirror.PackageSpec, 0, len(specs))
-	for i, spec := range specs {
-		fmt.Fprintf(os.Stderr, "%s Resolving %s...\n",
-			stderrColors.Colored(registrymirror.ColorCyan, fmt.Sprintf("[%d/%d]", i+1, len(specs))),
-			spec.String())
-
-		r, err := discoverer.ResolveSpec(spec)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "  %s: %v\n", stderrColors.Colored(registrymirror.ColorYellow, "warning"), err)
-		}
-		resolved = append(resolved, r)
-	}
-
-	return resolved, nil
-}
-
-func handlePackagesMode(discoverer *registrymirror.Discoverer) ([]registrymirror.PackageSpec, error) {
-	var pkgList []string
-	if packages != "" {
-		pkgList = strings.Split(packages, ",")
-		for i := range pkgList {
-			pkgList[i] = strings.TrimSpace(pkgList[i])
-		}
-	}
-
-	progress := func(current, total int, pkgName string, specs []registrymirror.PackageSpec) {
-		if specs == nil {
-			return
-		}
-		fmt.Fprintf(os.Stderr, "%s %s: %d versions\n",
-			stderrColors.Colored(registrymirror.ColorCyan, fmt.Sprintf("[%d/%d]", current, total)),
-			pkgName, len(specs))
-	}
-
-	return discoverer.DiscoverWithProgress(registrymirror.DiscoverOptions{
-		Packages:     pkgList,
-		VersionRange: versionRange,
-		MinorCount:   minorCount,
-		MajorCount:   majorCount,
-	}, progress)
-}
-
-func outputSpecs(specs []registrymirror.PackageSpec) error {
-	if len(specs) == 0 {
-		return nil
-	}
-
-	switch outputFormat {
-	case "json-array":
-		enc := json.NewEncoder(os.Stdout)
-		enc.SetIndent("", "  ")
-		return enc.Encode(specs)
-
-	case "ndjson", "":
-		for _, spec := range specs {
-			data, err := json.Marshal(spec)
-			if err != nil {
-				return err
-			}
-			fmt.Println(string(data))
-		}
-		return nil
-
-	default:
-		return fmt.Errorf("unknown format: %s (use 'ndjson' or 'json-array')", outputFormat)
-	}
+	return d, nil
 }
 
 func init() {

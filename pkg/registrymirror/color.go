@@ -24,6 +24,10 @@ func NewColorWriter(fd uintptr) *ColorWriter {
 	return &ColorWriter{enabled: enabled}
 }
 
+func NewPlainColorWriter() *ColorWriter {
+	return &ColorWriter{}
+}
+
 func (c *ColorWriter) Colored(color, s string) string {
 	if !c.enabled {
 		return s

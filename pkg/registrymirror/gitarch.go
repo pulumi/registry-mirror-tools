@@ -12,16 +12,6 @@ type GitArchaeologist struct {
 	repo GitRepo
 }
 
-// NewGitArchaeologist creates a new archaeologist for the given repo path.
-// Deprecated: Use NewGitArchaeologistWithError to handle initialization errors.
-func NewGitArchaeologist(repoPath string) *GitArchaeologist {
-	repo, err := OpenGitRepo(repoPath)
-	if err != nil {
-		return &GitArchaeologist{repo: nil}
-	}
-	return &GitArchaeologist{repo: repo}
-}
-
 func NewGitArchaeologistWithError(repoPath string) (*GitArchaeologist, error) {
 	repo, err := OpenGitRepo(repoPath)
 	if err != nil {
@@ -170,6 +160,31 @@ func (g *GitArchaeologist) ListVersionHistory(pkgName string) ([]string, error) 
 	}
 
 	return versions, nil
+}
+
+func (g *GitArchaeologist) PackageIdentity(name string, publishers PublisherMapping) (source, publisher string, err error) {
+	pkg, err := g.GetCurrentPackage(name)
+	if err != nil {
+		return "", "", err
+	}
+	return pkg.Source(), publishers.Resolve(pkg.Publisher), nil
+}
+
+func (g *GitArchaeologist) ResolveSpec(spec PackageSpec) (PackageSpec, error) {
+	commit, err := g.FindVersionCommit(spec.Name, spec.Version)
+	if err != nil {
+		return spec, err
+	}
+
+	pkgYAML, err := g.GetPackageAtCommit(commit, spec.Name)
+	if err != nil {
+		return spec, err
+	}
+
+	spec.SchemaURL = BuildSchemaURL(pkgYAML)
+	spec.DocsURL = BuildDocsURL(pkgYAML, spec.Source)
+	spec.PublishedAt = &pkgYAML.UpdatedOn
+	return spec, nil
 }
 
 func (g *GitArchaeologist) Close() error {

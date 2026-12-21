@@ -1,10 +1,12 @@
 package registrymirror
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/url"
-	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -18,6 +20,10 @@ type Publisher struct {
 	mu                     sync.Mutex
 	inFlight               map[string]bool
 	publishedThisSession   map[string]bool
+	dependencyLocks        map[string]*sync.Mutex
+	dependencyLockOwners   map[string]int
+	workersWaitingFor      map[int]string
+	nextWorker             int
 	publishedVersionsCache PublishedVersionsCache
 }
 
@@ -31,6 +37,9 @@ type PublishConfig struct {
 	MaxRetries         int
 	DryRun             bool
 	Concurrency        int
+	ConsoleOrg         string
+	PublisherMapping   PublisherMapping
+	Log                io.Writer
 
 	PublishedVersionsCache PublishedVersionsCache
 
@@ -44,6 +53,10 @@ func NewPublisher(cfg PublishConfig) *Publisher {
 	}
 	if cfg.MaxRetries == 0 {
 		cfg.MaxRetries = 3
+	}
+
+	if cfg.Log == nil {
+		cfg.Log = io.Discard
 	}
 
 	api := cfg.API
@@ -73,6 +86,9 @@ func NewPublisher(cfg PublishConfig) *Publisher {
 		config:                 cfg,
 		inFlight:               make(map[string]bool),
 		publishedThisSession:   make(map[string]bool),
+		dependencyLocks:        make(map[string]*sync.Mutex),
+		dependencyLockOwners:   make(map[string]int),
+		workersWaitingFor:      make(map[int]string),
 		publishedVersionsCache: cache,
 	}
 }
@@ -142,9 +158,9 @@ func (p *Publisher) PublishWithProgress(specs []PackageSpec, progress ProgressFu
 			}
 			collected[ir.idx] = ir.result
 			completed++
-			fmt.Fprintf(os.Stderr, "Finished %s\n", specs[ir.idx].String())
+			_, _ = fmt.Fprintf(p.config.Log, "Finished %s\n", specs[ir.idx].String())
 			if ir.logs != "" {
-				fmt.Fprint(os.Stderr, ir.logs)
+				_, _ = fmt.Fprint(p.config.Log, ir.logs)
 			}
 			if progress != nil {
 				progress(completed, total, specs[ir.idx], &ir.result)
@@ -196,6 +212,18 @@ func interleaveByPackage(specs []PackageSpec) []int {
 }
 
 func (p *Publisher) publishOneWithAPI(spec PackageSpec, depth int, api *APIClient) PublishResult {
+	p.mu.Lock()
+	p.nextWorker++
+	worker := p.nextWorker
+	p.mu.Unlock()
+
+	// A dependent publishing this version as its base provider takes the same lock, so it waits for this publish to finish.
+	unlock, _ := p.lockDependency(spec.String(), worker)
+	defer unlock()
+	return p.publishWithAncestors(spec, depth, api, nil, worker)
+}
+
+func (p *Publisher) publishWithAncestors(spec PackageSpec, depth int, api *APIClient, ancestors []string, worker int) PublishResult {
 	key := spec.String()
 
 	p.mu.Lock()
@@ -270,29 +298,25 @@ func (p *Publisher) publishOneWithAPI(spec PackageSpec, depth int, api *APIClien
 		return result
 	}
 
+	schemaBytes, err = rewriteSchemaVersion(schemaBytes, spec.Version)
+	if err != nil {
+		result.Status = "failed"
+		result.Reason = "schema_version_rewrite_failed: " + err.Error()
+		return result
+	}
+
 	baseProv, _ := p.fetcher.ExtractBaseProvider(schemaBytes)
-	if baseProv != nil && !p.config.NoResolveDeps {
-		depSpec := PackageSpec{
-			Source:    spec.Source,
-			Publisher: spec.Publisher,
-			Name:      baseProv.Name,
-			Version:   baseProv.Version,
+	if baseProv != nil {
+		baseSpec, err := p.identifyBaseProvider(baseProv)
+		if err != nil {
+			result.Status = "failed"
+			result.Reason = fmt.Sprintf("dependency_unresolvable: %s@%s: %v", baseProv.Name, baseProv.Version, err)
+			return result
 		}
-		depKey := depSpec.String()
-		exists, _ := api.CheckVersionExists(depSpec.Source, depSpec.Publisher, depSpec.Name, depSpec.Version)
-
-		p.mu.Lock()
-		depPublishedThisSession := p.publishedThisSession[depKey]
-		p.mu.Unlock()
-
-		if !exists && !depPublishedThisSession {
-			depResult := p.publishOneWithAPI(depSpec, depth+1, api)
-			if depResult.Status == "failed" {
-				result.Status = "failed"
-				result.Reason = fmt.Sprintf("dependency_failed: %s: %s", depKey, depResult.Reason)
-				return result
-			}
-			result.ResolvedDeps = append(result.ResolvedDeps, depKey)
+		if failure := p.ensureBaseProvider(baseSpec, depth, api, append(ancestors, key), worker, &result); failure != "" {
+			result.Status = "failed"
+			result.Reason = failure
+			return result
 		}
 	}
 
@@ -348,6 +372,119 @@ func (p *Publisher) publishOneWithAPI(spec PackageSpec, depth int, api *APIClien
 	return result
 }
 
+func (p *Publisher) ensureBaseProvider(base PackageSpec, depth int, api *APIClient, ancestors []string, worker int, result *PublishResult) string {
+	key := base.String()
+
+	if slices.Contains(ancestors, key) {
+		return "dependency_cycle: " + strings.Join(append(slices.Clone(ancestors), key), " -> ")
+	}
+
+	unlock, cycle := p.lockDependency(key, worker)
+	if cycle {
+		return "dependency_cycle: " + strings.Join(append(slices.Clone(ancestors), key), " -> ") + " (through another worker)"
+	}
+	defer unlock()
+
+	exists, err := api.CheckVersionExists(base.Source, base.Publisher, base.Name, base.Version)
+	if err != nil && !p.config.DryRun {
+		return fmt.Sprintf("dependency_check_failed: %s: %v", key, err)
+	}
+
+	p.mu.Lock()
+	publishedThisSession := p.publishedThisSession[key]
+	p.mu.Unlock()
+
+	if exists || publishedThisSession {
+		return ""
+	}
+
+	if p.config.NoResolveDeps {
+		return "dependency_missing: " + key
+	}
+
+	resolved, err := p.resolveDependency(base)
+	if err != nil {
+		return fmt.Sprintf("dependency_unresolvable: %s: %v", key, err)
+	}
+
+	dependency := p.publishWithAncestors(resolved, depth+1, api, ancestors, worker)
+	switch {
+	case dependency.Status == "published" || dependency.Status == "dry_run":
+		result.ResolvedDeps = append(result.ResolvedDeps, key)
+		return ""
+	case dependency.Status == "skipped" && dependency.Reason == "already_published":
+		return ""
+	case dependency.Status == "failed":
+		return fmt.Sprintf("dependency_failed: %s: %s", key, dependency.Reason)
+	default:
+		return fmt.Sprintf("dependency_failed: %s: %s %s", key, dependency.Status, dependency.Reason)
+	}
+}
+
+func (p *Publisher) identifyBaseProvider(base *BaseProvider) (PackageSpec, error) {
+	if p.arch == nil {
+		return PackageSpec{}, fmt.Errorf("no registry repository to look up its publisher")
+	}
+
+	source, publisher, err := p.arch.PackageIdentity(base.Name, p.config.PublisherMapping)
+	if err != nil {
+		return PackageSpec{}, fmt.Errorf("cannot look up its publisher in the registry repository: %w", err)
+	}
+
+	return PackageSpec{Source: source, Publisher: publisher, Name: base.Name, Version: normalizeVersion(base.Version)}, nil
+}
+
+func (p *Publisher) resolveDependency(spec PackageSpec) (PackageSpec, error) {
+	if p.arch != nil {
+		if resolved, err := p.arch.ResolveSpec(spec); err == nil && resolved.SchemaURL != "" {
+			return resolved, nil
+		}
+	}
+
+	return NewUpstreamProber(p.fetcher, 1).probeOne(spec)
+}
+
+// lockDependency takes the lock for one package version. It returns cycle instead of blocking when waiting would deadlock: the lock's owner is, through other workers' waits, waiting on a lock this worker holds.
+func (p *Publisher) lockDependency(key string, worker int) (unlock func(), cycle bool) {
+	p.mu.Lock()
+	lock, ok := p.dependencyLocks[key]
+	if !ok {
+		lock = &sync.Mutex{}
+		p.dependencyLocks[key] = lock
+	}
+	for target := key; ; {
+		owner, held := p.dependencyLockOwners[target]
+		if !held {
+			break
+		}
+		if owner == worker {
+			p.mu.Unlock()
+			return nil, true
+		}
+		next, waiting := p.workersWaitingFor[owner]
+		if !waiting {
+			break
+		}
+		target = next
+	}
+	p.workersWaitingFor[worker] = key
+	p.mu.Unlock()
+
+	lock.Lock()
+
+	p.mu.Lock()
+	delete(p.workersWaitingFor, worker)
+	p.dependencyLockOwners[key] = worker
+	p.mu.Unlock()
+
+	return func() {
+		p.mu.Lock()
+		delete(p.dependencyLockOwners, key)
+		p.mu.Unlock()
+		lock.Unlock()
+	}, false
+}
+
 func (p *Publisher) buildConsoleURL(spec PackageSpec) string {
 	apiURL := p.config.APIURL
 	if apiURL == "" {
@@ -367,8 +504,8 @@ func (p *Publisher) buildConsoleURL(spec PackageSpec) string {
 	}
 
 	org := "$ORG"
-	if envOrg := os.Getenv("CONSOLE_ORG"); envOrg != "" {
-		org = envOrg
+	if p.config.ConsoleOrg != "" {
+		org = p.config.ConsoleOrg
 	}
 
 	return fmt.Sprintf("%s://%s/%s/idp/registry/%s/%s/%s?version=%s",
@@ -483,4 +620,29 @@ func (p *Publisher) upload(api *APIClient, params UploadParams) error {
 	}
 
 	return nil
+}
+
+func rewriteSchemaVersion(schema []byte, targetVersion string) ([]byte, error) {
+	var partial map[string]json.RawMessage
+	if err := json.Unmarshal(schema, &partial); err != nil {
+		return schema, err
+	}
+
+	raw, ok := partial["version"]
+	if !ok {
+		return schema, nil
+	}
+
+	var current string
+	if err := json.Unmarshal(raw, &current); err != nil {
+		return schema, nil
+	}
+
+	if current == targetVersion {
+		return schema, nil
+	}
+
+	replacement, _ := json.Marshal(targetVersion)
+	partial["version"] = json.RawMessage(replacement)
+	return json.Marshal(partial)
 }

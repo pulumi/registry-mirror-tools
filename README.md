@@ -14,31 +14,56 @@ These tools complement [resourcedocsgen](https://github.com/pulumi/registry/tree
 
 Typical flow: `discover` outputs package specs with URLs, `publish` reads them from stdin and uploads to the API.
 
-![Attended mode publishing](assets/publish-attended-mode.png)
+## Mirror the public registry
 
-## Examples
+The main use is to copy the public registry's packages into another registry, such as a self-hosted instance. Before the first run:
 
-All examples assume [environment variables](#environment-variables) are set and you have a local clone of the registry:
+1. Create the `pulumi` and `opentofu` sources on the target instance. The tools never create them, and a publish to a missing source fails with a 404. See [Registry sources](#registry-sources).
+2. Set [`PULUMI_API_URL`, `PULUMI_ACCESS_TOKEN` and `GITHUB_TOKEN`](#environment-variables). The token needs `RegistryAdmin` site access.
+3. Clone the registry with its full history, because discover reads versions from it:
 
 ```bash
 git clone https://github.com/pulumi/registry.git --branch master
-cd registry
 ```
 
-For a smaller clone (~200MB vs ~1GB), use sparse checkout to fetch only the files discover needs:
+For a smaller clone (about 200MB instead of 1GB), use a sparse checkout. It keeps the history and fetches only the files discover needs:
 
 ```bash
 git clone --sparse https://github.com/pulumi/registry.git --branch master
 cd registry
 git sparse-checkout set themes/default/data/registry/packages tools/resourcedocsgen/pkg/publishers
+cd ..
 ```
+
+Check what would be published, then publish the last three majors of every package, with the latest minor of each:
+
+```bash
+registry-mirror-discover ./registry --minor-count 1 --major-count 3 | registry-mirror-publish ./registry --dry-run
+registry-mirror-discover ./registry --minor-count 1 --major-count 3 | registry-mirror-publish ./registry
+```
+
+Things to know:
+
+- **Missing sources fail every package.** If `pulumi` or `opentofu` does not exist, each publish fails at the start step with `start publish failed: 404`.
+- **Runs can be repeated.** Versions that are already published are skipped, so an interrupted or partly failed run continues where it stopped. The exit status is not zero when any package failed.
+- **OpenTofu packages need a base provider.** Their schemas name a base provider, such as `terraform-provider`. It is published first when it is missing, and once for all the packages that share it. With `--no-resolve-deps` a missing base provider fails the package instead.
+- **Schema versions must match.** The service rejects a schema whose own `version` differs from the version being published. The tool rewrites a differing `version` in the uploaded schema, such as `0.0.0-dev`, `0.0.0` or `0.0.8+dirty`, to the published version, and leaves a schema without a `version` alone.
+- **Set `GITHUB_TOKEN`.** Without it GitHub allows 60 requests per hour, and each package needs several.
+- **There is no default API URL.** `PULUMI_API_URL` must be set, so that a run cannot reach a production instance by accident. It must use https, unless it points at `localhost`.
+- **Review first with `--dry-run` or `--attended`.** `--dry-run` only reads from the API. `--attended` asks before each version.
+
+Versions that were never added to the registry repository can be found with `registry-upstream-discover`.
+
+## Examples
+
+All examples assume [credentials are set](#environment-variables) and that `./registry` is a clone of the registry, as above.
 
 ### Publish a specific version
 
 Discover and publish a single package version:
 
 ```bash
-echo "pulumi/pulumi/aws@6.50.0" | registry-mirror-discover ./registry | registry-mirror-publish
+echo "pulumi/pulumi/aws@6.50.0" | registry-mirror-discover ./registry | registry-mirror-publish ./registry
 ```
 
 ### Discover versions
@@ -57,7 +82,7 @@ Output is NDJSON (newline-delimited JSON) with schema URLs:
 Pipe to `publish`:
 
 ```bash
-registry-mirror-discover ./registry --packages random --minor-count 1 | registry-mirror-publish
+registry-mirror-discover ./registry --packages random --minor-count 1 | registry-mirror-publish ./registry
 ```
 
 ### Filter versions
@@ -69,13 +94,13 @@ registry-mirror-discover ./registry \
   --packages aws,gcp,azure-native,kubernetes,random \
   --minor-count 1 \
   --major-count 3 | \
-  registry-mirror-publish
+  registry-mirror-publish ./registry
 ```
 
 Or filter by semver range:
 
 ```bash
-registry-mirror-discover ./registry --packages aws --versions ">=6.0.0" | registry-mirror-publish
+registry-mirror-discover ./registry --packages aws --versions ">=6.0.0" | registry-mirror-publish ./registry
 ```
 
 ### Preview with dry-run
@@ -84,7 +109,7 @@ See what would be published without actually publishing:
 
 ```bash
 registry-mirror-discover ./registry --packages aws --minor-count 1 --major-count 2 | \
-  registry-mirror-publish --dry-run
+  registry-mirror-publish ./registry --dry-run
 ```
 
 ### Interactive mode
@@ -93,7 +118,7 @@ Review and approve each version before publishing:
 
 ```bash
 registry-mirror-discover ./registry --packages aws,random --major-count 1 | \
-  registry-mirror-publish --attended
+  registry-mirror-publish ./registry --attended
 ```
 
 ### Generate versioned docs
@@ -121,36 +146,57 @@ registry-mirror-discover ./registry \
 done
 ```
 
-### CI: publish on registry update
+### CI: keep a mirror up to date
 
-Publish new versions when the pulumi/registry repo is updated. This workflow detects which packages changed and publishes their latest versions:
+Publishing is idempotent: versions that are already published are skipped. A scheduled job can therefore run the whole mirror command, with no need to work out which packages changed:
 
 ```yaml
-name: Publish to mirror
+name: Mirror the registry
 on:
-  push:
-    branches: [main]
-    paths: ['themes/default/data/registry/packages/*.yaml']
+  schedule:
+    - cron: '0 3 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: registry-mirror
+  cancel-in-progress: false
+
+permissions:
+  contents: read
 
 jobs:
-  publish:
+  mirror:
     runs-on: ubuntu-latest
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
         with:
           repository: pulumi/registry
           fetch-depth: 0
+          persist-credentials: false
 
-      - name: Publish changed packages
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+
+      - name: Install the mirror tools
+        run: |
+          go install github.com/pulumi/registry-mirror-tools/cmd/registry-mirror-discover@<commit>
+          go install github.com/pulumi/registry-mirror-tools/cmd/registry-mirror-publish@<commit>
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+
+      - name: Publish
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          PULUMI_ACCESS_TOKEN: ${{ secrets.PULUMI_ACCESS_TOKEN }}
-          PULUMI_API_URL: https://api.your-instance.com
+          PULUMI_API_URL: ${{ vars.MIRROR_API_URL }}
+          PULUMI_ACCESS_TOKEN: ${{ secrets.MIRROR_ACCESS_TOKEN }}
+        shell: bash
         run: |
-          for file in $(git diff --name-only HEAD~1 'themes/default/data/registry/packages/*.yaml'); do
-            registry-mirror-discover . --packages "$(basename "$file" .yaml)" --minor-count 1
-          done | registry-mirror-publish
+          set -o pipefail
+          registry-mirror-discover . --minor-count 1 --major-count 3 | registry-mirror-publish .
 ```
+
+The job fails when any package fails to publish, so a failed run is visible and the next scheduled run tries the same versions again. Pin the tools to a commit so that a change to them does not alter the mirror unnoticed. The `pulumi` and `opentofu` sources must exist on the target instance before the first run.
 
 ## Development
 
@@ -195,8 +241,11 @@ prek install
 - Clone of [pulumi/registry](https://github.com/pulumi/registry) with full history
 - GitHub token (for fetching schemas)
 - Pulumi access token (for publishing)
+- The `pulumi` and `opentofu` [registry sources](#registry-sources) on the target instance
 
 ### Installation
+
+For a scheduled or unattended run, install a specific commit instead of `@latest`, as in the [CI example](#ci-keep-a-mirror-up-to-date), so that a change to the tools doesn't change the mirror unnoticed.
 
 ```bash
 # From source
@@ -210,12 +259,26 @@ go install github.com/pulumi/registry-mirror-tools/cmd/registry-upstream-discove
 
 ### Environment variables
 
+| Variable | Description |
+|----------|-------------|
+| `PULUMI_API_URL` | Required. API base URL without `/api`, using https unless it is `localhost`. |
+| `PULUMI_ACCESS_TOKEN` | Required for publishing. |
+| `GITHUB_TOKEN` | Recommended, for fetching schemas. |
+| `CONSOLE_ORG` | Optional. Org slug for console URLs. |
+
+Pass the tokens to the one process that needs them, and keep them out of shell profiles and command lines. Either read the secret for a single command:
+
 ```bash
-export PULUMI_API_URL=https://api.example.com  # Required: API base URL (no trailing slash or /api)
-export PULUMI_ACCESS_TOKEN=pul-...        # Required: for publishing
-export GITHUB_TOKEN=ghp_...               # Recommended: for fetching schemas
-export CONSOLE_ORG=my-org                 # Optional: org slug for console URLs
+PULUMI_ACCESS_TOKEN=$(<command that prints the token>) registry-mirror-publish ./registry
 ```
+
+or run the command through a tool that puts secrets in its environment, for example a Pulumi ESC environment:
+
+```bash
+pulumi env run <org>/<environment> -- registry-mirror-publish ./registry
+```
+
+`registry-mirror-discover` needs no credentials, so run it outside either form and pipe its output in.
 
 ### Pulumi access token
 
@@ -230,8 +293,22 @@ pulumi-admin users set-access <username> registry-admin
 Then [create a personal access token](https://www.pulumi.com/docs/pulumi-cloud/access-management/access-tokens/) for that user.
 
 The token is used by `registry-mirror-publish` to call the registry API endpoints:
+- `GET /api/registry/packages/{source}/{publisher}/{name}/versions` and `.../versions/{version}` - check what is already published
 - `POST /api/registry/packages/{source}/{publisher}/{name}/versions` - start publish
 - `POST /api/registry/packages/{source}/{publisher}/{name}/versions/{version}/complete` - complete publish
+
+### Registry sources
+
+The tools publish to the `pulumi` and `opentofu` sources, and they never create a source. Neither does the service on publish: a publish to a source that does not exist fails at the start step with a 404, and the failure reason reads `start publish failed: 404`. Publishers are created on first publish.
+
+On a self-hosted instance, a site administrator creates the public sources once before the first publish:
+
+```bash
+pulumi-admin registry source create pulumi public
+pulumi-admin registry source create opentofu public
+```
+
+Publishing to a public source needs `RegistryAdmin` site access. The `private` source is created by a migration and is not used by these tools.
 
 ### GitHub token
 
@@ -298,10 +375,17 @@ Publishes packages to the registry API. Requires `PULUMI_API_URL` and `PULUMI_AC
 | `--dry-run` | Show what would be published |
 | `--attended` | Interactive confirmation prompt |
 | `--concurrency` | Parallel workers (default: 4) |
-| `--no-resolve-deps` | Fail instead of auto-resolving dependencies |
+| `--no-resolve-deps` | Fail when a base provider is not published, instead of publishing it first |
+| `--max-dependency-depth` | Maximum depth of base providers to publish first (default: 5) |
 | `--max-retries` | Retries for transient errors (default: 3) |
 
 Input: NDJSON from discover (must include `schema_url` and `docs_url`)
+
+#### Base providers
+
+A parameterized package, such as the OpenTofu providers, declares a `parameterization.baseProvider` in its schema. Before publishing the package, the tool checks that the base provider version is published. The base provider's source and publisher come from its entry in the registry repository, mapped to the API names the same way `registry-mirror-discover` does, so nothing is assumed about the instance. If the version is not published, the tool resolves its schema and docs from the registry repository history, or by probing GitHub, and publishes it first. Dependents that share a base provider wait for it, and it is published once. With `--no-resolve-deps` a missing base provider fails the package with `dependency_missing`.
+
+Failure reasons: `dependency_missing`, `dependency_unresolvable`, `dependency_check_failed`, `dependency_failed` and `dependency_cycle`.
 
 ### Package spec format
 

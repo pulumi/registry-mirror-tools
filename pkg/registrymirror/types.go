@@ -90,6 +90,13 @@ type PublishResult struct {
 	Tried        []string `json:"tried,omitempty"`
 }
 
+func (p *RegistryPackageYAML) Source() string {
+	if strings.Contains(p.RepoURL, "opentofu") || strings.Contains(p.SchemaFileURL, "registry.opentofu.org") {
+		return "opentofu"
+	}
+	return "pulumi"
+}
+
 type RegistryPackageYAML struct {
 	Name           string `yaml:"name"`
 	Version        string `yaml:"version"`
