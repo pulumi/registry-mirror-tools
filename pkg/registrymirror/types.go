@@ -107,6 +107,7 @@ type RegistryPackageYAML struct {
 	RepoURL        string `yaml:"repo_url"`
 	SchemaFileURL  string `yaml:"schema_file_url"`
 	SchemaFilePath string `yaml:"schema_file_path"`
+	SourceCommit   string `yaml:"source_commit"`
 	LogoURL        string `yaml:"logo_url"`
 	Native         bool   `yaml:"native"`
 	Component      bool   `yaml:"component"`

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
 
@@ -189,6 +190,18 @@ func (f *Fetcher) addAuthHeaders(req *http.Request) {
 	}
 }
 
+var sourceCommitPattern = regexp.MustCompile(`^[0-9a-f]{40}$`)
+
+func sourceRef(pkg *RegistryPackageYAML) string {
+	if sourceCommitPattern.MatchString(pkg.SourceCommit) {
+		return pkg.SourceCommit
+	}
+	if strings.HasPrefix(pkg.Version, "v") {
+		return pkg.Version
+	}
+	return "v" + pkg.Version
+}
+
 func BuildSchemaURL(pkg *RegistryPackageYAML) string {
 	if pkg.SchemaFileURL != "" {
 		return pkg.SchemaFileURL
@@ -196,23 +209,15 @@ func BuildSchemaURL(pkg *RegistryPackageYAML) string {
 
 	if pkg.RepoURL != "" && pkg.SchemaFilePath != "" {
 		repoSlug := strings.TrimPrefix(pkg.RepoURL, "https://github.com/")
-		version := pkg.Version
-		if !strings.HasPrefix(version, "v") {
-			version = "v" + version
-		}
 		schemaPath := strings.TrimPrefix(pkg.SchemaFilePath, "/")
 		return fmt.Sprintf("https://raw.githubusercontent.com/%s/%s/%s",
-			repoSlug, version, schemaPath)
+			repoSlug, sourceRef(pkg), schemaPath)
 	}
 
 	if pkg.RepoURL != "" && pkg.Name != "" && pkg.Version != "" {
 		repoSlug := strings.TrimPrefix(pkg.RepoURL, "https://github.com/")
-		version := pkg.Version
-		if !strings.HasPrefix(version, "v") {
-			version = "v" + version
-		}
 		return fmt.Sprintf("https://raw.githubusercontent.com/%s/%s/provider/cmd/pulumi-resource-%s/schema.json",
-			repoSlug, version, pkg.Name)
+			repoSlug, sourceRef(pkg), pkg.Name)
 	}
 
 	return ""
@@ -233,11 +238,7 @@ func BuildDocsURL(pkg *RegistryPackageYAML, source string) string {
 	}
 
 	repoSlug := strings.TrimPrefix(pkg.RepoURL, "https://github.com/")
-	version := pkg.Version
-	if !strings.HasPrefix(version, "v") {
-		version = "v" + version
-	}
-	return fmt.Sprintf("https://raw.githubusercontent.com/%s/%s/docs/_index.md", repoSlug, version)
+	return fmt.Sprintf("https://raw.githubusercontent.com/%s/%s/docs/_index.md", repoSlug, sourceRef(pkg))
 }
 
 func BuildInstallConfigURL(pkg *RegistryPackageYAML) string {
@@ -246,9 +247,5 @@ func BuildInstallConfigURL(pkg *RegistryPackageYAML) string {
 	}
 
 	repoSlug := strings.TrimPrefix(pkg.RepoURL, "https://github.com/")
-	version := pkg.Version
-	if !strings.HasPrefix(version, "v") {
-		version = "v" + version
-	}
-	return fmt.Sprintf("https://raw.githubusercontent.com/%s/%s/docs/installation-configuration.md", repoSlug, version)
+	return fmt.Sprintf("https://raw.githubusercontent.com/%s/%s/docs/installation-configuration.md", repoSlug, sourceRef(pkg))
 }
